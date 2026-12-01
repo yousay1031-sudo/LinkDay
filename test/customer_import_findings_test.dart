@@ -3,6 +3,9 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:linkday_app/models/customer.dart';
+import 'package:linkday_app/models/pickup_choice.dart';
+import 'package:linkday_app/models/transport_plan.dart';
+import 'package:linkday_app/services/transport_plan_service.dart';
 import 'package:linkday_app/services/customer_export_service.dart';
 import 'package:linkday_app/services/customer_import_service.dart';
 import 'package:linkday_app/services/weekly_schedule_service.dart';
@@ -111,6 +114,54 @@ void main() {
       final r = parseOne(row('山田太郎', ''));
       expect(r.customer!.nameKana, '山田太郎');
       expect(r.warnings.join(), contains('ふりがなが空'));
+    });
+  });
+
+  group('4. ふだんのお迎え先の列（2026-12-01 の報告のため）', () {
+    test('書ける値: 1〜3（全角も）・送迎場所1〜3・呼び名・お迎えなし／なし／無し／送迎なし', () {
+      final labels = ['自宅', '五中', '母職場'];
+      Object? p(String v) => CustomerImportService.parseUsualPickup(v, labels);
+      expect([p('1'), p('２'), p('送迎場所3'), p('五中'), p(' 母職場 ')], [0, 1, 2, 1, 2]);
+      for (final v in ['お迎えなし', 'なし', '無し', '送迎なし', 'お迎え なし']) {
+        expect(p(v), UsualPickupParse.none, reason: v);
+      }
+      // 解釈できない（未設定にして注意を出す）
+      for (final v in ['4', '0', 'お迎え無し', 'なしです', '公園']) {
+        expect(p(v), isNull, reason: v);
+      }
+    });
+
+    test('送迎場所が 1 つも無い児童を「お迎えなし」で取り込むと、お迎えのルートに入らない', () async {
+      // 20 列（お迎え先の列あり）のファイル
+      final r = svc
+          .parse(
+              fileName: 'f.csv',
+              bytes: csv([
+                kCustomerImportAllHeaders,
+                [
+        '自力 一郎', 'ジリキ', '', '', '', '保護者', '090', '', '', '', '23', '月',
+        '', '', '', '', '', '', '', 'お迎えなし',
+              ]
+              ]),
+              existingCustomers: const [])
+          .rows
+          .single;
+      final c = r.customer!;
+      expect(c.transportLocations, isEmpty);
+      expect(c.usualPickup, const PickupChoice.none());
+      expect(r.warnings.join(), contains('送迎場所1 が空です'), reason: '注意は今までどおり出る');
+      final none = Customer(
+          id: 'none', name: '自力 一郎', nameKana: 'ジリキ', usualNoPickup: true);
+      final noSetting = Customer(id: 'blank', name: '未設定 次郎', nameKana: 'ミセッテイ');
+      PickupChoice pick(Customer x) => WeeklyScheduleService.resolvePickup(x, null);
+      final routes = await TransportPlanService.instance.autoGroupCustomers(
+        dateKey: '2026-12-02',
+        customers: [none, noSetting],
+        type: TransportType.pickup,
+        pickupChoices: {for (final x in [none, noSetting]) x.id: pick(x)},
+      );
+      final ids = {for (final rt in routes) ...rt.stops.map((s) => s.customerId)};
+      expect(ids, {'blank'}, reason: 'お迎えなしは入らない。未設定は今までどおり入る（住所未登録）');
     });
   });
 }
