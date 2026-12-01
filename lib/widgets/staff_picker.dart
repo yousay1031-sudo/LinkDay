@@ -11,6 +11,10 @@ import '../theme/app_theme.dart';
 ///
 /// [reason] を渡すと見出しの下に表示する（記録しようとして求められた場合など）。
 /// 選択の保存は呼び出し側ではなくここで行う（StaffSession.select）。
+///
+/// 閉じる前に、このダイアログがいま一番上の画面かを確かめる（2026-12-01）。
+/// 選択の保存を待つ間に、もう一度押された・「閉じる」で先に閉じた、などでダイアログが
+/// もう閉じかけていると、そのまま閉じる操作をすると下の画面まで閉じてしまうため。
 Future<Staff?> showStaffPicker(BuildContext context, {String? reason}) {
   return showDialog<Staff>(
     context: context,
@@ -22,6 +26,14 @@ class _StaffPickerDialog extends StatelessWidget {
   const _StaffPickerDialog({this.reason});
 
   final String? reason;
+
+  /// このダイアログが一番上の画面のときだけ閉じる（下の画面を閉じない）
+  static void _closeIfOnTop(BuildContext context, Staff? result) {
+    if (!context.mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return;
+    Navigator.of(context).pop(result);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -82,7 +94,7 @@ class _StaffPickerDialog extends StatelessWidget {
                             minVerticalPadding: 12,
                             onTap: () async {
                               await StaffSession.instance.select(s);
-                              if (context.mounted) Navigator.of(context).pop(s);
+                              if (context.mounted) _closeIfOnTop(context, s);
                             },
                           ),
                       ],
@@ -93,7 +105,7 @@ class _StaffPickerDialog extends StatelessWidget {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: () => _closeIfOnTop(context, null),
               child: const Text('閉じる'),
             ),
           ],

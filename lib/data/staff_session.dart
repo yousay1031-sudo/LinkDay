@@ -194,7 +194,11 @@ class StaffSession extends ChangeNotifier {
     if (p != null) {
       final chosen = await p();
       if (chosen != null) {
-        await select(chosen);
+        // 選ぶ画面（showStaffPicker）は、選んだ時点で自分で選択を保存する。
+        // 同じ職員がもう選ばれていれば選び直さない（以前はここでもう一度選び、
+        // 「担当者を選んだ」処理が毎回 2 回走っていた）。選択を保存しない prompter
+        // （選んだ職員を返すだけのもの）のときは、ここで選ぶ
+        if (current?.id != chosen.id) await select(chosen);
         final after = stamp;
         if (after != null) return after;
       }
