@@ -185,7 +185,7 @@ void main() {
     expect(text(t, 'nextDayAbsent'), '0人');
     expect(text(t, 'nextDayFree'), '7人');
     expect(text(t, 'nextDayTimeText_c1'), '時間未定　通常');
-    expect(text(t, 'nextDayTransport_c1'), '送迎：架空の家');
+    expect(text(t, 'nextDayTransport_c1'), 'お迎え：送迎場所1　架空の家');
     expect(text(t, 'nextDayTransport_c2'), '送迎なし');
   });
 

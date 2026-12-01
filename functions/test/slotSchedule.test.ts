@@ -243,6 +243,34 @@ describe('確定で予定に入る', () => {
     expect(entryOf(db, 'a1')!.status).toBe('cancelled');
     expect(entryOf(db, 'a1')!.lineClaim).toBeUndefined();
   });
+
+  // 2026-12-01: アプリが予定に足した「その日のお迎え先」（transportLocationIndex /
+  // noPickup）を、確定・取り消しで消さない（Functions は書かない項目）
+  test('予定で選んだお迎え先（番号・お迎えなし）は、確定でも取り消しでも残る', async () => {
+    await setUp(db);
+    seedEntry(db, 'a1', DATE, 'cancelled', ['09:00', '12:00']);
+    db.seed(col(FAC, 'scheduleEntries'), `${DATE}_a1`, {
+      ...entryOf(db, 'a1')!,
+      transportLocationIndex: 2,
+      noPickup: true,
+    });
+    await claim(db, 'a1');
+    expect(entryOf(db, 'a1')!.status).toBe('additional');
+    expect(entryOf(db, 'a1')!.transportLocationIndex).toBe(2);
+    expect(entryOf(db, 'a1')!.noPickup).toBe(true);
+    await release(db, 'a1');
+    expect(entryOf(db, 'a1')!.status).toBe('cancelled');
+    expect(entryOf(db, 'a1')!.transportLocationIndex).toBe(2);
+    expect(entryOf(db, 'a1')!.noPickup).toBe(true);
+  });
+
+  test('確定で新しく入れた予定にはお迎え先を書かない（アプリが前回・ふだんから決める）', async () => {
+    await setUp(db);
+    await claim(db, 'a1');
+    const e = entryOf(db, 'a1')!;
+    expect(e.transportLocationIndex).toBeNull();
+    expect(e.noPickup).toBeUndefined();
+  });
 });
 
 describe('二重に入らない・入らない人', () => {

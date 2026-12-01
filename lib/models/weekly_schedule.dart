@@ -1,5 +1,7 @@
 import 'package:uuid/uuid.dart';
 
+import 'pickup_choice.dart';
+
 // ── ScheduleStatus ──────────────────────────────────────────
 enum ScheduleStatus {
   /// 通常予定（regularDays から自動生成）
@@ -79,6 +81,9 @@ class ScheduleEntry {
 
   int? transportLocationIndex; // Customer.transportLocations のインデックス
 
+  /// その日は「お迎えなし」（2026-12-01 追加。true のとき [transportLocationIndex] は使わない）
+  bool noPickup;
+
   String? note;
 
   /// LINE の空き枠の応募で入った印（無ければ null。表示だけに使い、アプリからは書かない）
@@ -91,9 +96,17 @@ class ScheduleEntry {
     this.plannedStartTime,
     this.plannedEndTime,
     this.transportLocationIndex,
+    this.noPickup = false,
     this.note,
     this.lineClaim,
   });
+
+  /// 職員がこの予定で選んだお迎え先（選んでいなければ null。前回・ふだんから決める）
+  PickupChoice? get explicitPickup {
+    if (noPickup) return const PickupChoice.none();
+    final i = transportLocationIndex;
+    return i == null ? null : PickupChoice.location(i);
+  }
 
   /// LINE の応募で入り、いまも利用する予定（取り消されていない・お休みでない）
   bool get isLineClaimActive =>
@@ -119,6 +132,7 @@ class ScheduleEntry {
     String? plannedStartTime,
     String? plannedEndTime,
     int? transportLocationIndex,
+    bool? noPickup,
     String? note,
     bool clearTransport = false,
     bool clearNote = false,
@@ -132,6 +146,7 @@ class ScheduleEntry {
       transportLocationIndex: clearTransport
           ? null
           : (transportLocationIndex ?? this.transportLocationIndex),
+      noPickup: noPickup ?? (clearTransport ? false : this.noPickup),
       note: clearNote ? null : (note ?? this.note),
       lineClaim: lineClaim,
     );

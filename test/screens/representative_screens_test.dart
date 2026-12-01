@@ -438,7 +438,8 @@ void main() {
       expect(_skeletonVisible(t, TransportSkeleton), isFalse);
       expect(find.text('車両テスト号'), findsOneWidget);
       expect(find.text('送迎 太郎'), findsOneWidget);
-      expect(find.text('利用予定 1 名'), findsOneWidget);
+      // 2026-12-01: お迎えのタブは「お迎えなし」を除いた「お迎え N 名」
+      expect(find.text('お迎え 1 名'), findsOneWidget);
       expect(t.takeException(), isNull);
       await _unmount(t);
     });
@@ -681,7 +682,7 @@ void main() {
             home: TransportScreen(scheduledCustomersLoader: loader)));
         await _ms(t, 900);
         expect(t.takeException(), isNull, reason: '描けないボタンがない');
-        final badge = t.getRect(find.text('利用予定 1 名'));
+        final badge = t.getRect(find.text('お迎え 1 名'));
         for (final label in const ['自動グループ分け', '全最適化']) {
           final b = find.ancestor(
               of: find.text(label),

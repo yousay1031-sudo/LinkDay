@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:linkday_app/data/audit.dart';
 import 'package:linkday_app/data/facility_context.dart';
 import 'package:linkday_app/models/customer.dart';
+import 'package:linkday_app/models/pickup_choice.dart';
 import 'package:linkday_app/models/transport_plan.dart';
 import 'package:linkday_app/models/weekly_schedule.dart';
 import 'package:linkday_app/services/customer_service.dart';
@@ -109,19 +110,22 @@ void main() {
       expect([over.free, over.over], [0, 2]);
     });
 
-    test('送迎: 場所の無い児童は「送迎なし」、場所は予定の番号の場所、ルートの車両', () {
+    test('送迎: 場所の無い児童は「送迎なし」、場所はその日のお迎え先、ルートの車両', () {
+      // 2026-12-01: 「送迎：場所」から「お迎え：呼び名　住所」に変えた
       final c = Customer(
           id: 'c1',
           name: 'x',
           nameKana: 'x',
-          transportLocations: ['架空の家', '架空の学校']);
+          transportLocations: ['架空の家', '架空の学校'],
+          transportLocationLabels: [null, '学校']);
       final noLoc = Customer(id: 'c2', name: 'y', nameKana: 'y');
-      ScheduleEntry e(int? i) => ScheduleEntry(
-          customerId: 'c1', customerName: 'x', transportLocationIndex: i);
-      expect(NextDayTransport.placeText(noLoc, e(null)), '送迎なし');
-      expect(NextDayTransport.placeText(c, e(null)), '送迎：架空の家');
-      expect(NextDayTransport.placeText(c, e(1)), '送迎：架空の学校');
-      expect(NextDayTransport.placeText(c, e(5)), '送迎：架空の家');
+      PickupChoice e(int? i) => WeeklyScheduleService.resolvePickup(
+          c, i == null ? null : PickupChoice.location(i));
+      expect(NextDayTransport.placeText(noLoc, PickupChoice.first), '送迎なし');
+      expect(NextDayTransport.placeText(c, e(null)), 'お迎え：送迎場所1　架空の家');
+      expect(NextDayTransport.placeText(c, e(1)), 'お迎え：学校　架空の学校');
+      expect(NextDayTransport.placeText(c, e(5)), 'お迎え：送迎場所1　架空の家');
+      expect(NextDayTransport.placeText(c, const PickupChoice.none()), 'お迎えなし');
       TransportVehicleRoute r(TransportType t, String v, String cid) =>
           TransportVehicleRoute(
             vehicleName: v,

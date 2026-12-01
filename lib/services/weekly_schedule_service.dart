@@ -9,6 +9,7 @@ import '../data/facility_context.dart';
 import '../data/fs_values.dart';
 import '../data/staff_session.dart';
 import '../models/customer.dart';
+import '../models/pickup_choice.dart';
 import '../models/weekly_schedule.dart';
 import '../utils/week_util.dart';
 
@@ -180,6 +181,7 @@ class WeeklyScheduleService extends ChangeNotifier {
         ..plannedStartTime = e.plannedStartTime
         ..plannedEndTime = e.plannedEndTime
         ..transportLocationIndex = e.transportLocationIndex
+        ..noPickup = e.noPickup
         ..note = e.note
         ..lineClaim = e.lineClaim;
     } else {
@@ -580,6 +582,73 @@ class WeeklyScheduleService extends ChangeNotifier {
     );
   }
 
+  // ── お迎え先（2026-12-01）──────────────────────────────────────
+
+  /// その日より前の予定で、職員が最後に選んだお迎え先（読み込み済みの週だけを見る。
+  /// 無ければ null）。前の週まで見るときは先に [ensurePickupHistory] を待つ。
+  PickupChoice? previousPickup(String customerId, DateTime date) {
+    final day = DateTime(date.year, date.month, date.day);
+    DateTime? best;
+    PickupChoice? choice;
+    for (final w in _weeks.values) {
+      for (final slot in w.dailySlots) {
+        if (!slot.date.isBefore(day)) continue;
+        if (best != null && !slot.date.isAfter(best)) continue;
+        for (final e in slot.entries) {
+          if (e.customerId != customerId) continue;
+          final c = e.explicitPickup;
+          if (c == null) continue;
+          best = slot.date;
+          choice = c;
+        }
+      }
+    }
+    return choice;
+  }
+
+  /// 前回のお迎え先を探すために読み込む範囲（その日を含めて前 [pickupHistoryDays] 日）
+  static const int pickupHistoryDays = 35;
+
+  Future<void> ensurePickupHistory(DateTime date) => ensureRange(
+      DateTime(date.year, date.month, date.day - pickupHistoryDays), date);
+
+  /// その日のお迎え先（選んでいればそれ、無ければ前回の予定で選んだもの、
+  /// それも無ければふだんのお迎え先、それも無ければ候補1）。
+  /// 予定の無い日（週間利用計画が無い週など）は [entry] を null にする。
+  PickupChoice pickupFor(Customer c, ScheduleEntry? entry, DateTime date) =>
+      resolvePickup(c, entry?.explicitPickup ?? previousPickup(c.id, date));
+
+  /// 選んだお迎え先を、児童の登録に合わせて決める（住所の無い番号は使わない）
+  static PickupChoice resolvePickup(Customer c, PickupChoice? chosen) {
+    bool usable(PickupChoice? p) =>
+        p != null &&
+        (p.isNone || (p.index! >= 0 && p.index! < c.transportLocations.length));
+    if (usable(chosen)) return chosen!;
+    final usual = c.usualPickup;
+    if (usable(usual)) return usual!;
+    return PickupChoice.first;
+  }
+
+  /// その日のお迎え先を選ぶ（担当者が必要）。選んだ値はその予定に残り、
+  /// 選んでいない次の予定にも引き継がれる（[previousPickup]）。
+  Future<void> setPickup(
+      DateTime date, String customerId, PickupChoice choice) async {
+    final weekKey = WeekUtil.weekKeyFromDate(date);
+    final schedule = await _editable(weekKey);
+    if (schedule == null) return;
+    final slot = schedule.slotForDate(date);
+    if (slot == null) return;
+    if (slot.entries.indexWhere((e) => e.customerId == customerId) < 0) return;
+    final stamp = await StaffSession.instance.requireStamp();
+    final idx = slot.entries.indexWhere((e) => e.customerId == customerId);
+    if (idx < 0) return;
+    final cur = slot.entries[idx];
+    slot.entries[idx] = choice.isNone
+        ? cur.copyWith(clearTransport: true, noPickup: true)
+        : cur.copyWith(transportLocationIndex: choice.index, noPickup: false);
+    await saveSchedule(schedule, stamp: stamp);
+  }
+
   // ── 利用日数集計 ─────────────────────────────────────────────
 
   /// 指定顧客の月間利用予定日数を集計（cancelled 除く。読み込み済みの週だけ）
@@ -642,6 +711,7 @@ class WeeklyScheduleService extends ChangeNotifier {
                 plannedStartTime: e.plannedStartTime,
                 plannedEndTime: e.plannedEndTime,
                 transportLocationIndex: e.transportLocationIndex,
+                noPickup: e.noPickup,
                 note: e.note,
               )));
     }
@@ -780,6 +850,7 @@ class WeeklyScheduleService extends ChangeNotifier {
               'plannedStartTime': e.plannedStartTime,
               'plannedEndTime': e.plannedEndTime,
               'transportLocationIndex': e.transportLocationIndex,
+              'noPickup': e.noPickup,
               'note': e.note,
             },
       };
@@ -801,6 +872,8 @@ class WeeklyScheduleService extends ChangeNotifier {
         'transportLocationIndex': d['transportLocationIndex'] is num
             ? (d['transportLocationIndex'] as num).toInt()
             : null,
+        // その日は「お迎えなし」（項目の無い古い予定は false）
+        'noPickup': d['noPickup'] == true,
         'note': readString(d['note']),
         // LINE の応募の印（読むだけ。_docsOf には入れないので、アプリからは書かない）
         'lineClaim': LineClaimMark.read(d['lineClaim'])?.toFields(),
@@ -816,6 +889,7 @@ class WeeklyScheduleService extends ChangeNotifier {
         plannedStartTime: f['plannedStartTime'] as String?,
         plannedEndTime: f['plannedEndTime'] as String?,
         transportLocationIndex: f['transportLocationIndex'] as int?,
+        noPickup: f['noPickup'] == true,
         note: f['note'] as String?,
         lineClaim: LineClaimMark.read(f['lineClaim']),
       );

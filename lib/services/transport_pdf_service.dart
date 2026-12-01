@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 
 import '../models/transport_load.dart';
 import '../models/transport_plan.dart';
+import 'pickup_plan.dart';
 import 'settings_service.dart';
 
 /// 送迎ルート表 PDF 出力サービス（A4縦）
@@ -23,9 +24,13 @@ class TransportPdfService {
     String dateKey,
     List<TransportVehicleRoute> routes, {
     Set<String> absentIds = const {},
+    Set<String> noPickupIds = const {},
+    Set<String> pickupChangedIds = const {},
   }) async {
     final bytes = await buildPdf(dateKey, routes,
         absentIds: absentIds,
+        noPickupIds: noPickupIds,
+        pickupChangedIds: pickupChangedIds,
         regular: await PdfGoogleFonts.notoSansJPRegular(),
         bold: await PdfGoogleFonts.notoSansJPBold());
     await Printing.layoutPdf(
@@ -36,11 +41,16 @@ class TransportPdfService {
 
   /// 送迎ルート表の PDF を作る（フォントは呼ぶ側が渡す。テストでも作れるように）
   ///
-  /// [absentIds] の児童（その日お休み）は、車の乗る人数・定員超過の計算に入れない
+  /// [absentIds] の児童（その日お休み）は、車の乗る人数・定員超過の計算に入れない。
+  /// お迎え（2026-12-01）: 停留所はルートを作ったときのお迎え先（呼び名と住所）を出す。
+  /// [noPickupIds]（あとで「お迎えなし」にした）は人数に入れず印を付け、
+  /// [pickupChangedIds]（あとでお迎え先を変えた）は印と、上に注意を出す
   static Future<Uint8List> buildPdf(
     String dateKey,
     List<TransportVehicleRoute> routes, {
     Set<String> absentIds = const {},
+    Set<String> noPickupIds = const {},
+    Set<String> pickupChangedIds = const {},
     required pw.Font regular,
     required pw.Font bold,
   }) async {
@@ -91,8 +101,21 @@ class TransportPdfService {
             pw.Divider(thickness: 0.5),
             pw.SizedBox(height: 8),
             // 車が足りない・定員を超えている車があるときの注意（画面の上と同じ）
-            for (final note
-                in TransportShortage.notes(routes, absentIds: absentIds))
+            if (pickupChangedIds.isNotEmpty || noPickupIds.isNotEmpty)
+              pw.Container(
+                margin: const pw.EdgeInsets.only(bottom: 4),
+                padding:
+                    const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColors.red800, width: 1),
+                ),
+                child: pw.Text(
+                    '注意　ルートを作ったあとでお迎え先が変わった児童がいます。'
+                    'ルートを直してから使ってください',
+                    style: boldStyle.copyWith(color: PdfColors.red800)),
+              ),
+            for (final note in TransportShortage.notes(routes,
+                absentIds: absentIds, noPickupIds: noPickupIds))
               pw.Container(
                 margin: const pw.EdgeInsets.only(bottom: 4),
                 padding:
@@ -117,8 +140,10 @@ class TransportPdfService {
             widgets.add(_sectionHeader('【お迎え】', boldStyle));
             widgets.add(pw.SizedBox(height: 4));
             for (final route in pickups) {
-              widgets.addAll(_buildRouteBlock(
-                  route, absentIds, baseStyle, boldStyle, headerStyle));
+              widgets.addAll(_buildRouteBlock(route, absentIds, baseStyle,
+                  boldStyle, headerStyle,
+                  noPickupIds: noPickupIds,
+                  pickupChangedIds: pickupChangedIds));
               widgets.add(pw.SizedBox(height: 10));
             }
           }
@@ -154,10 +179,14 @@ class TransportPdfService {
     Set<String> absentIds,
     pw.TextStyle baseStyle,
     pw.TextStyle boldStyle,
-    pw.TextStyle headerStyle,
-  ) {
+    pw.TextStyle headerStyle, {
+    Set<String> noPickupIds = const {},
+    Set<String> pickupChangedIds = const {},
+  }) {
     final widgets = <pw.Widget>[];
-    final load = RouteLoad.of(route, absentIds: absentIds);
+    final load =
+        RouteLoad.of(route, absentIds: absentIds, noPickupIds: noPickupIds);
+    final isPickupRoute = route.transportType == TransportType.pickup;
 
     // 車両ヘッダー
     widgets.add(
@@ -241,8 +270,23 @@ class TransportPdfService {
         decoration: pw.BoxDecoration(color: rowColor),
         children: [
           _cell('${i + 1}', baseStyle),
-          _cell(stop.customerName, boldStyle),
-          _cell(stop.address.isEmpty ? '住所未設定' : stop.address, baseStyle),
+          _cell(
+              stop.customerName +
+                  (!isPickupRoute
+                      ? ''
+                      : noPickupIds.contains(stop.customerId)
+                          ? '（お迎えなし）'
+                          : pickupChangedIds.contains(stop.customerId)
+                              ? '（お迎え先変更）'
+                              : ''),
+              boldStyle),
+          _cell(
+              stop.address.isEmpty
+                  ? '住所未設定'
+                  : isPickupRoute
+                      ? PickupPlan.stopPlaceText(stop)
+                      : stop.address,
+              baseStyle),
           _cell(stop.scheduledTime ?? '—', baseStyle),
           _cell(
             stop.distanceFromPrevMeters != null

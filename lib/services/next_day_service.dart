@@ -1,5 +1,6 @@
 import '../models/attendance_record.dart';
 import '../models/customer.dart';
+import '../models/pickup_choice.dart';
 import '../models/transport_plan.dart';
 import '../models/weekly_schedule.dart';
 import '../utils/week_util.dart';
@@ -120,18 +121,23 @@ class NextDayTransport {
   static const String notInRouteLabel = '送迎計画に入っていません';
 
   /// LINE の応募で入った児童が、送迎を使うのに、その日のすでにある送迎ルートに入っていない。
-  /// ルートには自動で入れない（職員が送迎計画で入れる）。
+  /// ルートには自動で入れない（職員が送迎計画で入れる）。その日「お迎えなし」なら知らせない。
   static bool missingFromRoutes(ScheduleEntry e, Customer? c,
-          {required bool routesExist, required bool inRoute}) =>
+          {required bool routesExist,
+          required bool inRoute,
+          bool pickupNone = false}) =>
       e.isLineClaimActive &&
       (c?.transportLocations.isNotEmpty ?? false) &&
+      !pickupNone &&
       routesExist &&
       !inRoute;
 
   /// 出席管理のカードに出す一文（LINE の応募の印と送迎の知らせ。印が無ければ null）。
   /// warn は赤字で出すもの（取り消されたが入室済み・送迎計画に入っていない）。
   static ({String text, bool warn})? lineNote(ScheduleEntry? e, Customer? c,
-      {required bool routesExist, required bool inRoute}) {
+      {required bool routesExist,
+      required bool inRoute,
+      bool pickupNone = false}) {
     final m = e?.lineClaim;
     if (e == null || m == null) return null;
     if (m.releasedButKept) {
@@ -143,21 +149,21 @@ class NextDayTransport {
         ? ''
         : '（${at.month}/${at.day} ${at.hour.toString().padLeft(2, '0')}:'
             '${at.minute.toString().padLeft(2, '0')} 確定）';
-    final noRoute =
-        missingFromRoutes(e, c, routesExist: routesExist, inRoute: inRoute);
+    final noRoute = missingFromRoutes(e, c,
+        routesExist: routesExist, inRoute: inRoute, pickupNone: pickupNone);
     return (
       text: '$lineClaimLabel$when${noRoute ? '・$notInRouteLabel' : ''}',
       warn: noRoute,
     );
   }
 
-  /// 「送迎なし」／「送迎：場所」。場所は予定の送迎場所の番号の場所（無ければ 1 つ目）
-  static String placeText(Customer? c, ScheduleEntry e) {
-    final locs = c?.transportLocations ?? const <String>[];
-    if (locs.isEmpty) return '送迎なし';
-    final i = e.transportLocationIndex;
-    final idx = (i == null || i < 0 || i >= locs.length) ? 0 : i;
-    return '送迎：${locs[idx]}';
+  /// その日のお迎え先の表示（2026-12-01 から。以前は「送迎：場所」）。
+  /// 「お迎え：呼び名　住所」／「お迎えなし」／送迎場所の無い児童は「送迎なし」。
+  /// [choice] は WeeklyScheduleService.pickupFor で決めた値。
+  static String placeText(Customer? c, PickupChoice choice) {
+    if (choice.isNone) return PickupChoice.noneLabel;
+    if (c == null || c.transportLocations.isEmpty) return '送迎なし';
+    return 'お迎え：${c.pickupPlaceText(choice)}';
   }
 
   /// その日の送迎ルートでの車両（「お迎え 車両A・お送り 車両B」。ルートに無ければ null）

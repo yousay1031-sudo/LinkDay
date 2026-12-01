@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/customer.dart';
+import '../models/pickup_choice.dart';
+import '../services/pickup_plan.dart';
+import '../widgets/pickup_choice_dialog.dart';
 import '../verify/verify_config.dart';
 import '../verify/verify_faults.dart';
 import '../models/transport_load.dart';
@@ -168,6 +171,73 @@ class _TransportScreenState extends State<TransportScreen>
       .any((e) =>
           e.customerId == customerId && e.status == ScheduleStatus.cancelled);
 
+  // ── その日のお迎え先（2026-12-01）─────────────────────────────
+
+  ScheduleEntry? _entryOf(String customerId) {
+    for (final e in WeeklyScheduleService.instance
+        .getAllEntriesForDate(_selectedDate)) {
+      if (e.customerId == customerId) return e;
+    }
+    return null;
+  }
+
+  /// その日のお迎え先（予定で選んだもの、前回、ふだん、候補1 の順）
+  PickupChoice _pickupOf(Customer c) => WeeklyScheduleService.instance
+      .pickupFor(c, _entryOf(c.id), _selectedDate);
+
+  /// 利用予定の児童のお迎え先（自動グループ分けに渡す）
+  Map<String, PickupChoice> _pickupChoices() =>
+      {for (final c in _scheduledCustomers) c.id: _pickupOf(c)};
+
+  /// お迎えの対象（利用予定のうち「お迎えなし」を除く）
+  List<Customer> get _pickupTargets =>
+      [for (final c in _scheduledCustomers) if (!_pickupOf(c).isNone) c];
+
+  /// お迎えのルートにいるが「お迎えなし」になった児童（乗る人数に入れない）
+  Set<String> _noPickupIds() {
+    final out = <String>{};
+    for (final r in _pickupRoutes) {
+      for (final s in r.stops) {
+        final c = CustomerService.instance.getCustomerById(s.customerId);
+        if (c != null && _pickupOf(c).isNone) out.add(s.customerId);
+      }
+    }
+    return out;
+  }
+
+  /// お迎え先が変わった・お迎えなしになった停留所（児童 ID → 状態）
+  Map<String, PickupStopState> _staleOf(TransportVehicleRoute route) =>
+      PickupPlan.staleStops(route,
+          customerOf: CustomerService.instance.getCustomerById,
+          pickupOf: _pickupOf);
+
+  /// 停留所の行から、その日のお迎え先を選び直す（ルートは自動では組み直さない）
+  Future<void> _choosePickup(TransportStop stop) async {
+    final c = CustomerService.instance.getCustomerById(stop.customerId);
+    if (c == null) return;
+    if (_entryOf(c.id) == null) {
+      _showSnack('この日の予定が無いため、お迎え先を選べません（週間利用計画で予定を作ってください）',
+          isError: true);
+      return;
+    }
+    final current = _pickupOf(c);
+    final d = _selectedDate;
+    final picked = await showPickupChoiceDialog(context,
+        customer: c,
+        current: current,
+        dateLabel: '${d.month}月${d.day}日');
+    if (picked == null || picked == current || !mounted) return;
+    try {
+      await WeeklyScheduleService.instance.setPickup(d, c.id, picked);
+    } on StaffNotSelectedException {
+      return; // 担当者の選択を閉じた → 変えない
+    }
+    if (!mounted) return;
+    setState(() {});
+    _showSnack('${c.name}さんのお迎え先を「${c.pickupPlaceText(picked)}」にしました。'
+        'ルートは自動では組み直しません');
+  }
+
   /// 他の端末（またはこの端末の別の画面）で送迎計画が変わった: 開き直さずに反映する
   void _onRoutesChanged() {
     if (!mounted || _initialLoading) return;
@@ -226,6 +296,8 @@ class _TransportScreenState extends State<TransportScreen>
           ? await loader(_selectedDate)
           : await _fetchScheduledCustomers();
 
+      // 前回の予定で選んだお迎え先を探すため、前の週も読み込む
+      await WeeklyScheduleService.instance.ensurePickupHistory(_selectedDate);
       // 選んだ日の送迎計画（Firestore）を読み込んでから参照する
       await TransportPlanService.instance.ensureDate(dateKey);
       if (!mounted || !_loadSeq.isCurrent(token)) return;
@@ -327,13 +399,14 @@ class _TransportScreenState extends State<TransportScreen>
     try {
       final apiKey = useApi ? _jsApiKey : null;
 
-      // お迎え・お送り両方生成
+      // お迎え・お送り両方生成（お迎えはその日のお迎え先。「お迎えなし」は入れない）
       final pickupRoutes =
           await TransportPlanService.instance.autoGroupCustomers(
         dateKey: _dateKey,
         customers: customers,
         type: TransportType.pickup,
         apiKey: apiKey,
+        pickupChoices: _pickupChoices(),
       );
       final dropoffRoutes =
           await TransportPlanService.instance.autoGroupCustomers(
@@ -382,6 +455,8 @@ class _TransportScreenState extends State<TransportScreen>
         customers: customers,
         type: type,
         apiKey: _jsApiKey,
+        pickupChoices:
+            type == TransportType.pickup ? _pickupChoices() : null,
       );
 
       for (final r in routes) {
@@ -389,9 +464,12 @@ class _TransportScreenState extends State<TransportScreen>
       }
 
       await _loadRoutes();
+      final n = type == TransportType.pickup
+          ? _pickupTargets.length
+          : customers.length;
       _showSnack(
         '${type == TransportType.pickup ? 'お迎え' : 'お送り'}を自動グループ分けしました'
-        '（${customers.length}名 → ${routes.length}台）',
+        '（$n名 → ${routes.length}台）',
       );
     } catch (e) {
       setState(() => _isLoading = false);
@@ -519,8 +597,15 @@ class _TransportScreenState extends State<TransportScreen>
       return;
     }
     try {
-      await TransportPdfService.instance
-          .printTransportSheet(_dateKey, all, absentIds: _absentIds());
+      final stale = <String>{
+        for (final r in _pickupRoutes)
+          for (final e in _staleOf(r).entries)
+            if (e.value == PickupStopState.changed) e.key
+      };
+      await TransportPdfService.instance.printTransportSheet(_dateKey, all,
+          absentIds: _absentIds(),
+          noPickupIds: _noPickupIds(),
+          pickupChangedIds: stale);
     } catch (e) {
       _showSnack('PDF エラー: $e', isError: true);
     }
@@ -973,7 +1058,11 @@ class _TransportScreenState extends State<TransportScreen>
 
   Widget _buildActionBar(
       TransportType type, List<TransportVehicleRoute> routes) {
-    final count = _scheduledCustomers.length;
+    final isPickup = type == TransportType.pickup;
+    // お迎えは「お迎えなし」を数に入れない
+    final count =
+        isPickup ? _pickupTargets.length : _scheduledCustomers.length;
+    final none = isPickup ? _scheduledCustomers.length - count : 0;
     return Container(
       color: AppColors.background,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
@@ -1000,7 +1089,10 @@ class _TransportScreenState extends State<TransportScreen>
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  '利用予定 $count 名',
+                  isPickup
+                      ? 'お迎え $count 名${none > 0 ? '（お迎えなし $none 名）' : ''}'
+                      : '利用予定 $count 名',
+                  key: Key('transportCount_${type.name}'),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1370,11 +1462,21 @@ class _TransportScreenState extends State<TransportScreen>
                         child: _buildBadge(
                             'お休み ${load.absent}名', AppColors.onSurfaceVariant),
                       ),
+                    if (load.noPickup > 0)
+                      KeyedSubtree(
+                        key: ValueKey('${route.id}_noPickup'),
+                        child: _buildBadge('お迎えなし ${load.noPickup}名',
+                            AppColors.onSurfaceVariant),
+                      ),
                     if (load.overLabel != null)
                       _buildStrongBadge(load.overLabel!,
                           key: ValueKey('${route.id}_over'))
                     else if (load.full)
                       _buildBadge('満員', AppColors.error),
+                    // ルートを作ったあとでお迎え先が変わった（自動では組み直さない）
+                    if (_staleOf(route).isNotEmpty)
+                      _buildStrongBadge('お迎え先が変わりました。ルートを直してください',
+                          key: ValueKey('${route.id}_stale')),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -1466,14 +1568,18 @@ class _TransportScreenState extends State<TransportScreen>
     }
   }
 
-  /// 車の乗車状況（表示用）
+  /// 車の乗車状況（表示用）。お休みと「お迎えなし」は乗る人数に入れない
   RouteLoad _loadOf(TransportVehicleRoute route) =>
-      RouteLoad.of(route, absentIds: _absentIds());
+      RouteLoad.of(route, absentIds: _absentIds(), noPickupIds: _noPickupIds());
 
   /// タブの人数: お休みを除いた人数と、含まれているお休みの人数
   String _tabCount(List<TransportVehicleRoute> routes) {
     final absent = _absentIds();
-    final loads = [for (final r in routes) RouteLoad.of(r, absentIds: absent)];
+    final noPickup = _noPickupIds();
+    final loads = [
+      for (final r in routes)
+        RouteLoad.of(r, absentIds: absent, noPickupIds: noPickup)
+    ];
     final riding = loads.fold(0, (s, l) => s + l.riding);
     final off = loads.fold(0, (s, l) => s + l.absent);
     return off > 0 ? '（$riding名・お休み$off）' : '（$riding名）';
@@ -1513,7 +1619,7 @@ class _TransportScreenState extends State<TransportScreen>
   /// 車が足りない・定員を超えている車があるときの注意（画面の上）
   Widget _buildShortageBanner() {
     final notes = TransportShortage.notes([..._pickupRoutes, ..._dropoffRoutes],
-        absentIds: _absentIds());
+        absentIds: _absentIds(), noPickupIds: _noPickupIds());
     if (notes.isEmpty) return const SizedBox.shrink();
     return Container(
       key: const Key('transportShortage'),
@@ -1639,6 +1745,8 @@ class _TransportScreenState extends State<TransportScreen>
 
   Widget _buildStopTile(
       TransportStop stop, int index, TransportVehicleRoute route) {
+    final isPickup = route.transportType == TransportType.pickup;
+    final stale = isPickup ? _staleOf(route)[stop.customerId] : null;
     return ListTile(
       key: ValueKey('${route.id}_stop_$index'),
       leading: Container(
@@ -1684,6 +1792,25 @@ class _TransportScreenState extends State<TransportScreen>
                       color: AppColors.error,
                       fontWeight: FontWeight.w700)),
             ),
+          // ルートを作ったあとでお迎え先が変わった・お迎えなしになった
+          if (stale != null)
+            Container(
+              key: ValueKey('${route.id}_stop_${index}_pickupChanged'),
+              margin: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                  stale == PickupStopState.noPickup
+                      ? PickupChoice.noneLabel
+                      : 'お迎え先変更',
+                  style: const TextStyle(
+                      fontSize: 11,
+                      color: AppColors.error,
+                      fontWeight: FontWeight.w700)),
+            ),
           if (stop.durationLabel.isNotEmpty)
             Text(
               stop.durationLabel,
@@ -1693,7 +1820,8 @@ class _TransportScreenState extends State<TransportScreen>
         ],
       ),
       subtitle: Text(
-        stop.address.isNotEmpty ? stop.address : '住所未登録',
+        PickupPlan.stopPlaceText(stop),
+        key: ValueKey('${route.id}_stop_${index}_place'),
         style: TextStyle(
           fontSize: 11,
           color: stop.address.isNotEmpty
@@ -1712,6 +1840,17 @@ class _TransportScreenState extends State<TransportScreen>
                   fontSize: 11, color: AppColors.onSurfaceVariant),
             ),
           const SizedBox(width: 4),
+          // お迎え先を選び直す（呼び名と住所を見て選ぶ。押せる範囲 48）
+          if (isPickup)
+            IconButton(
+              key: ValueKey('${route.id}_stop_${index}_pickup'),
+              icon: const Icon(Icons.edit_location_alt_outlined,
+                  size: 20, color: AppColors.primary),
+              onPressed: () => _choosePickup(stop),
+              tooltip: 'お迎え先を変える',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            ),
           // 印の大きさはそのまま、押せる範囲を 48 にする
           IconButton(
             key: ValueKey('${route.id}_stop_${index}_remove'),

@@ -11,6 +11,7 @@ import '../data/fs_values.dart';
 import '../data/pending_echoes.dart';
 import '../data/staff_session.dart';
 import '../models/customer.dart';
+import '../models/pickup_choice.dart';
 import '../models/transport_plan.dart';
 import '../utils/geo_util.dart';
 import 'google_maps_service.dart';
@@ -237,12 +238,30 @@ class TransportPlanService extends ChangeNotifier {
   /// 3. 定員超過の場合は近隣クラスタに移動
   ///
   /// APIキーがない場合 → 均等分割（フォールバック）
+  ///
+  /// お迎え（2026-12-01）: [pickupChoices]（児童 ID → その日のお迎え先）を渡すと、
+  /// 「お迎えなし」の児童は入れず、その日のお迎え先の住所・座標で停留所を作る。
+  /// 渡さない児童・お送りは今までどおり送迎場所1。
   Future<List<TransportVehicleRoute>> autoGroupCustomers({
     required String dateKey,
     required List<Customer> customers,
     required TransportType type,
     String? apiKey,
+    Map<String, PickupChoice>? pickupChoices,
   }) async {
+    if (type == TransportType.pickup && pickupChoices != null) {
+      customers = [
+        for (final c in customers)
+          if (!(pickupChoices[c.id]?.isNone ?? false)) c
+      ];
+    }
+    // 停留所に使う送迎場所の番号（お迎えはその日のお迎え先、ほかは送迎場所1）
+    int locOf(Customer c) {
+      if (type != TransportType.pickup) return 0;
+      final i = pickupChoices?[c.id]?.index ?? 0;
+      return i >= 0 && i < c.transportLocations.length ? i : 0;
+    }
+
     final settings = SettingsService.instance.getSettings();
     final vehicleCount = settings.vehicleCount;
     final vehicleNames = settings.vehicleNames;
@@ -258,10 +277,10 @@ class TransportPlanService extends ChangeNotifier {
       ));
     }
 
-    // 住所リストを収集（transportLocations の先頭を使用）
+    // 住所リストを収集（お迎えはその日のお迎え先、お送りは送迎場所1）
     final addresses = customers.map((c) {
       if (c.transportLocations.isNotEmpty) {
-        return c.transportLocations.first;
+        return c.transportLocations[locOf(c)];
       }
       return '';
     }).toList();
@@ -274,8 +293,8 @@ class TransportPlanService extends ChangeNotifier {
     int resolvedCount = 0;
     for (int i = 0; i < customers.length; i++) {
       final c = customers[i];
-      final coord = c.transportCoord(0);
-      if (c.isTransportResolved(0) && coord != null) {
+      final coord = c.transportCoord(locOf(c));
+      if (c.isTransportResolved(locOf(c)) && coord != null) {
         latLngs[i] = coord;
         resolvedCount++;
       } else if (addresses[i].isNotEmpty) {
@@ -326,6 +345,7 @@ class TransportPlanService extends ChangeNotifier {
         final ll = customerIndex < latLngs.length ? latLngs[customerIndex] : null;
         final addr = customerIndex < addresses.length ? addresses[customerIndex] : '';
 
+        final loc = customer.transportLocations.isEmpty ? null : locOf(customer);
         stops.add(TransportStop(
           customerId: customer.id,
           customerName: customer.name,
@@ -333,6 +353,8 @@ class TransportPlanService extends ChangeNotifier {
           lat: ll?.lat,
           lng: ll?.lng,
           orderIndex: j,
+          locationIndex: loc,
+          locationLabel: loc == null ? null : customer.transportLabel(loc),
         ));
       }
 

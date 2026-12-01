@@ -35,6 +35,12 @@ class TransportStop {
 
   String? note;
 
+  /// お迎え先の番号（Customer.transportLocations の番号。2026-12-01 追加。古い停留所は null）
+  int? locationIndex;
+
+  /// お迎え先の呼び名の写し（ルートを作ったときの呼び名。無ければ null）
+  String? locationLabel;
+
   TransportStop({
     required this.customerId,
     required this.customerName,
@@ -46,6 +52,8 @@ class TransportStop {
     this.distanceFromPrevMeters,
     this.durationFromPrevSeconds,
     this.note,
+    this.locationIndex,
+    this.locationLabel,
   });
 
   /// 所要時間の表示ラベル
@@ -75,6 +83,8 @@ class TransportStop {
         'distanceFromPrevMeters': distanceFromPrevMeters,
         'durationFromPrevSeconds': durationFromPrevSeconds,
         'note': note,
+        'locationIndex': locationIndex,
+        'locationLabel': locationLabel,
       };
 
   factory TransportStop.fromFirestore(Map d) => TransportStop(
@@ -90,6 +100,9 @@ class TransportStop {
         durationFromPrevSeconds:
             d['durationFromPrevSeconds'] is num ? (d['durationFromPrevSeconds'] as num).toInt() : null,
         note: readString(d['note']),
+        locationIndex:
+            d['locationIndex'] is num ? (d['locationIndex'] as num).toInt() : null,
+        locationLabel: readString(d['locationLabel']),
       );
 }
 

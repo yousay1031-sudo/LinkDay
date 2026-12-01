@@ -1135,12 +1135,18 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     for (final e
         in WeeklyScheduleService.instance.getAllEntriesForDate(_selectedDate)) {
       if (e.lineClaim == null) continue;
+      final c = CustomerService.instance.getCustomerById(e.customerId);
       final n = NextDayTransport.lineNote(
         e,
-        CustomerService.instance.getCustomerById(e.customerId),
+        c,
         routesExist: routes.isNotEmpty,
         inRoute:
             NextDayTransport.routeParts(e.customerId, routes).isNotEmpty,
+        // その日「お迎えなし」なら、送迎計画に入っていなくても知らせない
+        pickupNone: c != null &&
+            WeeklyScheduleService.instance
+                .pickupFor(c, e, _selectedDate)
+                .isNone,
       );
       if (n != null) out[e.customerId] = n;
     }

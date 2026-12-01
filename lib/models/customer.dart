@@ -228,6 +228,14 @@ class Customer {
   String transportPlaceName(int i) =>
       PickupChoice.placeName(transportLocationLabels, i);
 
+  /// お迎え先の表示（「自宅　住所」「送迎場所2　住所」「お迎えなし」）
+  String pickupPlaceText(PickupChoice choice) {
+    if (choice.isNone) return PickupChoice.noneLabel;
+    final i = choice.index!;
+    if (i < 0 || i >= transportLocations.length) return '送迎場所未登録';
+    return '${transportPlaceName(i)}　${transportLocations[i]}';
+  }
+
   /// ふだんのお迎え先（未設定なら null。登録の無い番号も null）
   PickupChoice? get usualPickup {
     if (usualNoPickup) return const PickupChoice.none();

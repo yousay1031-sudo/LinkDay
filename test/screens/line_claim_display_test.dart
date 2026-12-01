@@ -223,9 +223,10 @@ void main() {
     expect(attendance(), [2, 1, 0, 0], reason: '欠席 1 人に 1 人が入って定員ちょうど');
     expect(nextDay(t), attendance(), reason: '確定の後');
     expect(text(t, 'nextDayTimeText_a1'), '14:00〜17:00　LINEの応募で追加');
-    expect(text(t, 'nextDayTransport_a1'), '送迎計画に入っていません');
+    // 2026-12-01: 知らせはお迎え先の下の行に出す（お迎え先は選び直せるように残す）
+    expect(text(t, 'nextDayRouteNote_a1'), '送迎計画に入っていません');
     // 送迎ルートに入っている c2 には出ない
-    expect(text(t, 'nextDayTransport_c2'), isNot(contains('入っていません')));
+    expect(find.byKey(const Key('nextDayRouteNote_c2')), findsNothing);
 
     await releaseByLine(t);
     await t.pumpAndSettle();

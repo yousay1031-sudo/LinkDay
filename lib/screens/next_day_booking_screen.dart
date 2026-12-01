@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../data/day_ticker.dart';
 import '../data/staff_session.dart';
 import '../models/customer.dart';
+import '../models/pickup_choice.dart';
 import '../models/weekly_schedule.dart';
 import '../services/attendance_service.dart';
 import '../services/customer_service.dart';
@@ -19,6 +20,7 @@ import '../services/weekly_schedule_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/name_search.dart';
 import '../utils/week_util.dart';
+import '../widgets/pickup_choice_dialog.dart';
 import 'attendance_screen.dart';
 
 /// 翌日予約選択（ステップ4）。前日に、明日の利用を見直す画面。
@@ -44,8 +46,9 @@ class NextDayBookingScreen extends StatefulWidget {
   }
 
   /// 1 件の高さ（顧客管理と同じ詰め方。1 列: 横並び、複数列: 縦並び）
-  /// カードの高さ。送迎の場所の行と車の行（狭いときは 2 行）が入る高さ
-  static double cardExtent(int cols) => cols == 1 ? 116 : 162;
+  /// カードの高さ。お迎え先の行と車の行（狭いときは 2 行）が入る高さ。
+  /// 1 列ではお迎え先のボタン（押せる範囲 48）を 2 段目に置く
+  static double cardExtent(int cols) => cols == 1 ? 132 : 162;
 
   @override
   State<NextDayBookingScreen> createState() => _NextDayBookingScreenState();
@@ -128,6 +131,8 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
         await _w.getOrCreateSchedule(WeekUtil.weekStartFromDate(d),
             CustomerService.instance.getAllCustomers());
       }
+      // 前回の予定で選んだお迎え先を探すため、前の週も読み込む
+      await _w.ensurePickupHistory(d);
       unawaited(TransportPlanService.instance.ensureDate(_key(d)));
       await DayConfirmationService.instance.ensure(d);
       // 今日と過ぎた日は、出席の記録があれば出席の記録から数える（出席管理と揃える）
@@ -337,6 +342,16 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
         'time_${e.customerId}',
         () => _w.updateEntryTimes(WeekUtil.weekKeyFromDate(_date!),
             _date!.weekday, e.customerId, start, end));
+  }
+
+  // ── その日のお迎え先 ───────────────────────────────────────
+
+  Future<void> _choosePickup(Customer c, PickupChoice current) async {
+    if (!_editable) return;
+    final picked = await showPickupChoiceDialog(context,
+        customer: c, current: current, dateLabel: _dateLabel(_date!));
+    if (picked == null || picked == current || !mounted) return;
+    await _guard('pickup_${c.id}', () => _w.setPickup(_date!, c.id, picked));
   }
 
   // ── 児童を追加 ─────────────────────────────────────────────
@@ -764,6 +779,9 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
         itemBuilder: (context, i) {
           final e = sorted[i];
           final c = customers[e.customerId];
+          final pickup = c == null
+              ? PickupChoice.first
+              : _w.pickupFor(c, e, d);
           return _EntryCard(
             entry: e,
             customer: c,
@@ -773,6 +791,8 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
             busy: _busy.contains('use_${e.customerId}'),
             routeParts: NextDayTransport.routeParts(e.customerId, routes),
             routesExist: routes.isNotEmpty,
+            pickup: pickup,
+            onPickup: c == null ? null : () => _choosePickup(c, pickup),
             onUse: c == null ? null : () => _setUse(c, true),
             onAbsent: c == null ? null : () => _setUse(c, false),
             onTime: () => _editTime(c, e),
@@ -793,6 +813,8 @@ class _EntryCard extends StatelessWidget {
     required this.busy,
     required this.routeParts,
     required this.routesExist,
+    required this.pickup,
+    required this.onPickup,
     required this.onUse,
     required this.onAbsent,
     required this.onTime,
@@ -812,6 +834,12 @@ class _EntryCard extends StatelessWidget {
 
   /// その日の送迎ルートがすでにある（LINE の応募で入った児童が入っていなければ知らせる）
   final bool routesExist;
+
+  /// その日のお迎え先（選んだもの、前回、ふだん、候補1 の順で決めた値）
+  final PickupChoice pickup;
+
+  /// お迎え先を選び直す（明日以降の日だけ）
+  final VoidCallback? onPickup;
   final VoidCallback? onUse;
   final VoidCallback? onAbsent;
   final VoidCallback onTime;
@@ -835,15 +863,57 @@ class _EntryCard extends StatelessWidget {
             ScheduleStatus.additional => '追加',
             ScheduleStatus.cancelled => 'お休み',
           };
-    final place = NextDayTransport.placeText(customer, e);
+    final place = NextDayTransport.placeText(customer, pickup);
     final warnRoute = absent && routeParts.isNotEmpty;
     // LINE の応募で入った児童: 送迎を使うのに、すでにある送迎ルートに入っていない
     final noRoute = !warnRoute &&
-        NextDayTransport.missingFromRoutes(
-            e, customer, routesExist: routesExist, inRoute: routeParts.isNotEmpty);
+        NextDayTransport.missingFromRoutes(e, customer,
+            routesExist: routesExist,
+            inRoute: routeParts.isNotEmpty,
+            pickupNone: pickup.isNone);
     final fg = absent ? AppColors.onSurfaceVariant : AppColors.onSurface;
 
-    final info = Column(
+    // その日のお迎え先（長い住所は切れてよい）。選び直しは「お迎え」のボタンから
+    final placeRow = Text(
+      place,
+      key: Key('nextDayTransport_${e.customerId}'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+          fontSize: 12.5,
+          fontWeight: pickup.isNone ? FontWeight.w700 : null,
+          color: absent ? AppColors.onSurfaceVariant : AppColors.onSurface),
+    );
+    // お休みの児童・表示だけの日は押せない（押せない見た目になる）
+    final canPick = editable && !absent && !busy && onPickup != null;
+    final pickupButton = Semantics(
+      container: true,
+      label: '${e.customerName}さんのお迎え先を変える。いまは$place',
+      button: true,
+      excludeSemantics: true,
+      enabled: canPick,
+      child: SizedBox(
+        height: 48,
+        child: OutlinedButton.icon(
+          key: Key('nextDayPickup_${e.customerId}'),
+          onPressed: canPick ? onPickup : null,
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+          ),
+          icon: const Icon(Icons.place_outlined, size: 18),
+          label: const Text('お迎え'),
+        ),
+      ),
+    );
+    // 送迎計画についての知らせ（お休みなのにルートにいる・LINE の応募で入ったがルートにいない）
+    final routeNote = warnRoute
+        ? '送迎計画に入っています（送迎計画で外してください）'
+        : noRoute
+            ? NextDayTransport.notInRouteLabel
+            : null;
+
+    final head = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -862,25 +932,26 @@ class _EntryCard extends StatelessWidget {
                     color: AppColors.error,
                     fontWeight: FontWeight.w700)
                 : TextStyle(fontSize: 12.5, color: fg)),
-        // 送迎の場所（長い住所は切れてよい）
-        Text(
-          warnRoute
-              ? '送迎計画に入っています（送迎計画で外してください）'
-              : noRoute
-                  ? NextDayTransport.notInRouteLabel
-                  : place,
-          key: Key('nextDayTransport_${e.customerId}'),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-              fontSize: 12,
-              fontWeight: noRoute ? FontWeight.w700 : null,
-              color: warnRoute || noRoute
-                  ? AppColors.error
-                  : AppColors.onSurfaceVariant),
-        ),
+      ],
+    );
+    final tail = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        placeRow,
+        if (routeNote != null)
+          Text(
+            routeNote,
+            key: Key('nextDayRouteNote_${e.customerId}'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.error),
+          )
         // 行きと帰りの車は別の行に。入りきらなければ帰りを次の行へ送り、切らない
-        if (routeParts.isNotEmpty)
+        else if (routeParts.isNotEmpty)
           Wrap(
             key: Key('nextDayRoute_${e.customerId}'),
             spacing: 10,
@@ -976,9 +1047,11 @@ class _EntryCard extends StatelessWidget {
           ])
         : Row(children: [
             Expanded(child: timeButton),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
+            Expanded(child: pickupButton),
+            const SizedBox(width: 4),
             Expanded(child: use),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             Expanded(child: off),
           ]);
 
@@ -988,15 +1061,27 @@ class _EntryCard extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
         child: horizontal
-            ? Row(children: [
-                Expanded(child: info),
-                const SizedBox(width: 8),
-                buttons,
-              ])
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(children: [
+                    Expanded(child: head),
+                    const SizedBox(width: 8),
+                    buttons,
+                  ]),
+                  // 2 段目: お迎え先と車（左）・お迎え先のボタン（右）
+                  Row(children: [
+                    Expanded(child: tail),
+                    const SizedBox(width: 8),
+                    SizedBox(width: 92, child: pickupButton),
+                  ]),
+                ],
+              )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  info,
+                  head,
+                  tail,
                   const Spacer(),
                   buttons,
                 ],
