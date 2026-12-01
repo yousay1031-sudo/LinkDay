@@ -1039,3 +1039,50 @@ describe('LINE の空き枠の応募で予定に入れる', () => {
     await assertFails(updateDoc(ref, audited({ status: 'cancelled' })));
   });
 });
+
+describe('お迎え先の項目（2026-12-01。ルールは変えていない）', () => {
+  const DAY = '2026-12-02';
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `facilities/${FAC}/customers/p1`), {
+        name: '架空 p1', nameKana: 'カクウ', isActive: true,
+        transportLocations: [{ address: '架空の家', status: 'unresolved', types: [] }],
+        updatedByStaffId: 's1', updatedByStaffName: '職員',
+      });
+      await setDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_p1`), {
+        date: DAY, weekKey: '2026-W49', customerId: 'p1', customerName: '架空 p1',
+        status: 'planned', transportLocationIndex: null, note: null,
+        updatedByStaffId: null, updatedByStaffName: '自動',
+      });
+    });
+  });
+
+  test('職員は担当者の記録を付けて、呼び名・ふだんのお迎え先・その日のお迎え先・帰りのお送りの設定を書ける', async () => {
+    const db = memberA();
+    await assertSucceeds(updateDoc(doc(db, `facilities/${FAC}/customers/p1`), audited({
+      transportLocations: [{ address: '架空の家', status: 'unresolved', types: [], label: '自宅' }],
+      usualPickupIndex: 0, usualNoPickup: false,
+    })));
+    await assertSucceeds(updateDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_p1`),
+      audited({ transportLocationIndex: null, noPickup: true })));
+    await assertSucceeds(setDoc(doc(db, `facilities/${FAC}/transportRoutes/${DAY}_pickup_0`), audited({
+      date: DAY, transportType: 'pickup', vehicleIndex: 0,
+      stops: [{ customerId: 'p1', address: '架空の家', locationIndex: 0, locationLabel: '自宅' }],
+    })));
+    await assertSucceeds(setDoc(doc(db, `facilities/${FAC}/settings/app`),
+      audited({ dropoffEnabled: false }), { merge: true }));
+    // 担当者の記録が無い書き込みは今までどおり拒否
+    await assertFails(updateDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_p1`),
+      { noPickup: false }));
+  });
+
+  test('ほかの事業所のアカウントは、お迎え先の項目を読めない・書けない', async () => {
+    const db = memberB();
+    await assertFails(getDoc(doc(db, `facilities/${FAC}/customers/p1`)));
+    await assertFails(updateDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_p1`),
+      audited({ noPickup: true })));
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/settings/app`),
+      audited({ dropoffEnabled: true }), { merge: true }));
+  });
+});
