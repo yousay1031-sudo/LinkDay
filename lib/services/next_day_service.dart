@@ -168,17 +168,22 @@ class NextDayTransport {
 
   /// その日の送迎ルートでの車両（「お迎え 車両A・お送り 車両B」。ルートに無ければ null）
   static String? routeText(
-      String customerId, Iterable<TransportVehicleRoute> routes) {
-    final parts = routeParts(customerId, routes);
+      String customerId, Iterable<TransportVehicleRoute> routes,
+      {bool includeDropoff = true}) {
+    final parts =
+        routeParts(customerId, routes, includeDropoff: includeDropoff);
     return parts.isEmpty ? null : parts.join('・');
   }
 
   /// 行きと帰りの車を別々に（[「お迎え 車両A」, 「お送り 車両B」]。ルートに無ければ空）。
-  /// 画面では、幅が足りなければ帰りを次の行に送り、どちらも切らずに出す
+  /// 画面では、幅が足りなければ帰りを次の行に送り、どちらも切らずに出す。
+  /// [includeDropoff] が false（設定で帰りのお送りを行わない）ならお迎えだけ
   static List<String> routeParts(
-      String customerId, Iterable<TransportVehicleRoute> routes) {
+      String customerId, Iterable<TransportVehicleRoute> routes,
+      {bool includeDropoff = true}) {
     String? pick, drop;
     for (final r in routes) {
+      if (!includeDropoff && r.transportType == TransportType.dropoff) continue;
       if (!r.stops.any((s) => s.customerId == customerId)) continue;
       if (r.transportType == TransportType.pickup) {
         pick ??= r.vehicleName;

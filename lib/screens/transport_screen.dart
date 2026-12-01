@@ -151,12 +151,22 @@ class _TransportScreenState extends State<TransportScreen>
     TransportPlanService.instance.addListener(_onRoutesChanged);
     // 翌日予約選択・週間利用計画で「お休み」にしたら、停留所の表示を変える（ステップ4）
     WeeklyScheduleService.instance.addListener(_onScheduleChanged);
+    // 設定の「帰りのお送りも行う」を変えたら、お送りの表示を出し入れする
+    SettingsService.instance.addListener(_onScheduleChanged);
     debugPrint('[TransportScreen] initState end');
   }
 
   void _onScheduleChanged() {
     if (mounted) setState(() {});
   }
+
+  /// 帰りのお送りも行う事業所か（設定。既定は行わない）。行わないときは、お送りのタブ・人数・
+  /// 注意・PDF を出さず、自動グループ分けもお迎えだけ。お送りのルートのデータは消さない
+  bool get _dropoff => SettingsService.instance.getSettings().dropoffEnabled;
+
+  /// 表示・印刷・全最適化の対象のルート
+  List<TransportVehicleRoute> get _shownRoutes =>
+      [..._pickupRoutes, if (_dropoff) ..._dropoffRoutes];
 
   /// 乗る人数に入れない児童（その日お休みの印が付いた児童）
   Set<String> _absentIds() => {
@@ -248,6 +258,7 @@ class _TransportScreenState extends State<TransportScreen>
   void dispose() {
     TransportPlanService.instance.removeListener(_onRoutesChanged);
     WeeklyScheduleService.instance.removeListener(_onScheduleChanged);
+    SettingsService.instance.removeListener(_onScheduleChanged);
     _loadSeq.invalidate();
     _tabController.dispose();
     super.dispose();
@@ -408,13 +419,15 @@ class _TransportScreenState extends State<TransportScreen>
         apiKey: apiKey,
         pickupChoices: _pickupChoices(),
       );
-      final dropoffRoutes =
-          await TransportPlanService.instance.autoGroupCustomers(
-        dateKey: _dateKey,
-        customers: customers,
-        type: TransportType.dropoff,
-        apiKey: apiKey,
-      );
+      // お送りは「帰りのお送りも行う」ときだけ（行わないときは作らない・消さない）
+      final dropoffRoutes = _dropoff
+          ? await TransportPlanService.instance.autoGroupCustomers(
+              dateKey: _dateKey,
+              customers: customers,
+              type: TransportType.dropoff,
+              apiKey: apiKey,
+            )
+          : const <TransportVehicleRoute>[];
 
       // 保存
       for (final r in pickupRoutes) {
@@ -426,10 +439,10 @@ class _TransportScreenState extends State<TransportScreen>
 
       await _loadRoutes();
       final mode = useApi ? 'AI実道路' : '簡易';
-      _showSnack(
-        '[$mode] ${customers.length}名 → '
-        'お迎え${pickupRoutes.length}台 / お送り${dropoffRoutes.length}台',
-      );
+      _showSnack(_dropoff
+          ? '[$mode] ${customers.length}名 → '
+              'お迎え${pickupRoutes.length}台 / お送り${dropoffRoutes.length}台'
+          : '[$mode] お迎え ${_pickupTargets.length}名 → ${pickupRoutes.length}台');
     } catch (e) {
       setState(() => _isLoading = false);
       _showSnack('グループ分けエラー: $e', isError: true);
@@ -535,7 +548,7 @@ class _TransportScreenState extends State<TransportScreen>
 
   /// AppBar: 全ルート最適化（お迎え・お送り両方）
   Future<void> _optimizeAllRoutesAppBar() async {
-    final allRoutes = [..._pickupRoutes, ..._dropoffRoutes];
+    final allRoutes = _shownRoutes;
     await _optimizeAllRoutes(allRoutes);
   }
 
@@ -591,7 +604,10 @@ class _TransportScreenState extends State<TransportScreen>
   // ── PDF 出力 ────────────────────────────────────────────────
 
   Future<void> _printPdf() async {
-    final all = TransportPlanService.instance.getRoutesByDate(_dateKey);
+    final all = [
+      for (final r in TransportPlanService.instance.getRoutesByDate(_dateKey))
+        if (_dropoff || r.transportType == TransportType.pickup) r
+    ];
     if (all.isEmpty) {
       _showSnack('ルートデータがありません', isError: true);
       return;
@@ -605,7 +621,8 @@ class _TransportScreenState extends State<TransportScreen>
       await TransportPdfService.instance.printTransportSheet(_dateKey, all,
           absentIds: _absentIds(),
           noPickupIds: _noPickupIds(),
-          pickupChangedIds: stale);
+          pickupChangedIds: stale,
+          includeDropoff: _dropoff);
     } catch (e) {
       _showSnack('PDF エラー: $e', isError: true);
     }
@@ -743,7 +760,8 @@ class _TransportScreenState extends State<TransportScreen>
         children: [
           _buildDateNav(),
           if (!_initialLoading) _buildShortageBanner(),
-          _buildTabBar(),
+          // 帰りのお送りを行わない事業所: タブを出さず、お迎えだけ
+          if (_dropoff) _buildTabBar() else _buildPickupHeader(),
           // 操作中（最適化・グループ分け等）の細い進行バー。初回読込は骨格が担当
           if (_isLoading && !_initialLoading)
             RefreshingBar(reduced: AppMotion.reduced(context)),
@@ -756,7 +774,9 @@ class _TransportScreenState extends State<TransportScreen>
               errorMessage: _loadFailed ? _errorMessage : null,
               onRetry: _loadAll,
               skeleton: const TransportSkeleton(),
-              builder: (context) => _buildTabView(),
+              builder: (context) => _dropoff
+                  ? _buildTabView()
+                  : _buildRouteTab(TransportType.pickup, _pickupRoutes),
             ),
           ),
         ],
@@ -952,6 +972,29 @@ class _TransportScreenState extends State<TransportScreen>
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// お送りを行わないときの見出し（タブの代わり。お迎えの人数）
+  Widget _buildPickupHeader() {
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      constraints: const BoxConstraints(minHeight: 48),
+      alignment: Alignment.center,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.arrow_downward, size: 18, color: AppColors.primary),
+          const SizedBox(width: 6),
+          Text(
+            'お迎え${_tabCount(_pickupRoutes)}',
+            key: const Key('transportTabPickup'),
+            style: const TextStyle(
+                color: AppColors.primary, fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -1300,7 +1343,9 @@ class _TransportScreenState extends State<TransportScreen>
               ),
               const SizedBox(height: 4),
               Text(
-                '${_scheduledCustomers.length}名をお迎え・お送り両方に割り当てます',
+                _dropoff
+                    ? '${_scheduledCustomers.length}名をお迎え・お送り両方に割り当てます'
+                    : '${_pickupTargets.length}名をお迎えに割り当てます',
                 style: const TextStyle(
                     fontSize: 13, color: AppColors.onSurfaceVariant),
               ),
@@ -1618,8 +1663,10 @@ class _TransportScreenState extends State<TransportScreen>
 
   /// 車が足りない・定員を超えている車があるときの注意（画面の上）
   Widget _buildShortageBanner() {
-    final notes = TransportShortage.notes([..._pickupRoutes, ..._dropoffRoutes],
-        absentIds: _absentIds(), noPickupIds: _noPickupIds());
+    final notes = TransportShortage.notes(_shownRoutes,
+        absentIds: _absentIds(),
+        noPickupIds: _noPickupIds(),
+        types: TransportPdfService.typesFor(_dropoff));
     if (notes.isEmpty) return const SizedBox.shrink();
     return Container(
       key: const Key('transportShortage'),

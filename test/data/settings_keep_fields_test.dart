@@ -35,6 +35,8 @@ final Map<String, dynamic> _nonDefault = {
   'adminLineUserId': 'U${'a' * 32}',
   'staffPinEnabled': true,
   'journalActivityOptions': ['架空の内容'],
+  // 2026-12-01: 帰りのお送りも行う（既定は false）
+  'dropoffEnabled': true,
 };
 
 void main() {

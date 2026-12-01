@@ -71,6 +71,12 @@ class AppSettings {
   /// 日誌には選んだ名前をそのまま写して残すので、ここから消しても過去の日誌には残る。
   List<String> journalActivityOptions;
 
+  /// 帰りのお送りも行うか（2026-12-01 追加。既定は「行わない」= false）。
+  /// 行わない事業所では、送迎計画のお送りのタブ・人数・注意、翌日予約選択のお送り、
+  /// 送迎ルート表 PDF のお送りを出さず、自動グループ分けもお迎えだけにする。
+  /// 「行う」に戻すと今までどおり。すでにあるお送りのルートは消さない。
+  bool dropoffEnabled;
+
   /// 担当者の切り替えに 4 桁の暗証番号を求めるか（予約。このステップでは常に false。
   /// 職員ごとの暗証番号は staff/{id} の pinHash / pinSalt。Firestore のみ）
   bool staffPinEnabled;
@@ -95,6 +101,7 @@ class AppSettings {
     String? adminLineUserId,
     this.staffPinEnabled = false,
     List<String>? journalActivityOptions,
+    this.dropoffEnabled = false,
   })  : journalActivityOptions = journalActivityOptions == null
             ? List<String>.from(defaultJournalActivityOptions)
             : normalizeJournalActivityOptions(journalActivityOptions),
@@ -139,6 +146,7 @@ class AppSettings {
       adminLineUserId: adminLineUserId,
       staffPinEnabled: staffPinEnabled,
       journalActivityOptions: journalActivityOptions,
+      dropoffEnabled: dropoffEnabled,
     );
   }
 
@@ -278,6 +286,7 @@ class AppSettings {
         'adminLineUserId': adminLineUserId,
         'staffPinEnabled': staffPinEnabled,
         'journalActivityOptions': List<String>.from(journalActivityOptions),
+        'dropoffEnabled': dropoffEnabled,
       };
 
   factory AppSettings.fromFirestore(Map<String, dynamic> d) {
@@ -307,6 +316,8 @@ class AppSettings {
       journalActivityOptions: d['journalActivityOptions'] is List
           ? readStringList(d['journalActivityOptions'])
           : null,
+      // 項目の無い設定（2026-12-01 より前）は「行わない」
+      dropoffEnabled: d['dropoffEnabled'] == true,
     );
   }
 }

@@ -26,8 +26,10 @@ class TransportPdfService {
     Set<String> absentIds = const {},
     Set<String> noPickupIds = const {},
     Set<String> pickupChangedIds = const {},
+    bool includeDropoff = true,
   }) async {
     final bytes = await buildPdf(dateKey, routes,
+        includeDropoff: includeDropoff,
         absentIds: absentIds,
         noPickupIds: noPickupIds,
         pickupChangedIds: pickupChangedIds,
@@ -51,6 +53,7 @@ class TransportPdfService {
     Set<String> absentIds = const {},
     Set<String> noPickupIds = const {},
     Set<String> pickupChangedIds = const {},
+    bool includeDropoff = true,
     required pw.Font regular,
     required pw.Font bold,
   }) async {
@@ -115,7 +118,9 @@ class TransportPdfService {
                     style: boldStyle.copyWith(color: PdfColors.red800)),
               ),
             for (final note in TransportShortage.notes(routes,
-                absentIds: absentIds, noPickupIds: noPickupIds))
+                absentIds: absentIds,
+                noPickupIds: noPickupIds,
+                types: typesFor(includeDropoff)))
               pw.Container(
                 margin: const pw.EdgeInsets.only(bottom: 4),
                 padding:
@@ -132,9 +137,12 @@ class TransportPdfService {
           final pickups = routes
               .where((r) => r.transportType == TransportType.pickup)
               .toList();
-          final dropoffs = routes
-              .where((r) => r.transportType == TransportType.dropoff)
-              .toList();
+          // 設定で帰りのお送りを行わないときは、お送りの部分を出さない
+          final dropoffs = includeDropoff
+              ? routes
+                  .where((r) => r.transportType == TransportType.dropoff)
+                  .toList()
+              : const <TransportVehicleRoute>[];
 
           if (pickups.isNotEmpty) {
             widgets.add(_sectionHeader('【お迎え】', boldStyle));
@@ -165,6 +173,20 @@ class TransportPdfService {
     );
     return doc.save();
   }
+
+  /// 印刷する区分（お送りを行わないときはお迎えだけ）
+  static List<TransportType> typesFor(bool includeDropoff) => includeDropoff
+      ? TransportType.values
+      : const [TransportType.pickup];
+
+  /// 印刷する見出し（テスト用にも使う）。ルートのある区分だけ
+  static List<String> sectionTitles(List<TransportVehicleRoute> routes,
+          {bool includeDropoff = true}) =>
+      [
+        for (final t in typesFor(includeDropoff))
+          if (routes.any((r) => r.transportType == t))
+            t == TransportType.pickup ? '【お迎え】' : '【お送り】'
+      ];
 
   static pw.Widget _sectionHeader(String title, pw.TextStyle style) {
     return pw.Container(

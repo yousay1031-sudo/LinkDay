@@ -1140,8 +1140,10 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         e,
         c,
         routesExist: routes.isNotEmpty,
-        inRoute:
-            NextDayTransport.routeParts(e.customerId, routes).isNotEmpty,
+        inRoute: NextDayTransport.routeParts(e.customerId, routes,
+                includeDropoff:
+                    SettingsService.instance.getSettings().dropoffEnabled)
+            .isNotEmpty,
         // その日「お迎えなし」なら、送迎計画に入っていなくても知らせない
         pickupNone: c != null &&
             WeeklyScheduleService.instance

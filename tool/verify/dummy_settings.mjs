@@ -24,5 +24,8 @@ export function buildDemoSettings() {
     slotTtlHours: 6,
     adminLineUserId: null,
     staffPinEnabled: false,
+    // 帰りのお送りも行う（2026-12-01）。既定どおり「行わない」。お送りのルートは
+    // dummy_transport.mjs が作るが、画面には出ない（設定で「行う」にすると出る）
+    dropoffEnabled: false,
   };
 }

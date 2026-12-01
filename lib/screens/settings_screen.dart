@@ -634,6 +634,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 16),
                   _buildOperatingHoursSection(),
                   const SizedBox(height: 16),
+                  _buildDropoffSection(),
+                  const SizedBox(height: 16),
                   // ステップ3: 業務日誌「その日の内容」の選択肢（その場で保存する）
                   const _SectionCard(
                     title: '業務日誌の内容の選択肢',
@@ -936,6 +938,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
+  }
+
+  // ── セクション: 帰りのお送り（2026-12-01）─────────────────────
+
+  /// 「帰りのお送りも行う」。押した時点で保存する（担当者が必要）。
+  /// 他の端末の変更も、この欄だけはそのまま表示に反映する（入力欄ではないため）
+  Widget _buildDropoffSection() {
+    return _SectionCard(
+      title: '送迎',
+      icon: Icons.directions_car_outlined,
+      child: ListenableBuilder(
+        listenable: SettingsService.instance,
+        builder: (context, _) {
+          final on = SettingsService.instance.getSettings().dropoffEnabled;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                key: const Key('settingsDropoffEnabled'),
+                contentPadding: EdgeInsets.zero,
+                // 押せる範囲は高さ 48 以上
+                visualDensity: VisualDensity.standard,
+                title: const Text('帰りのお送りも行う'),
+                subtitle: Text(on
+                    ? '送迎計画・翌日予約選択・送迎ルート表に「お送り」を出します'
+                    : '行わない（お迎えだけ。帰りは保護者のお迎え）'),
+                value: on,
+                onChanged: (v) => _saveDropoff(v),
+              ),
+              const Text(
+                '「行わない」にしても、作ってあるお送りのルートは消しません。'
+                '「行う」に戻すと、今までどおり表示されます。',
+                style:
+                    TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _saveDropoff(bool enabled) async {
+    final saved = await _saveWithStaff(
+        () => SettingsService.instance.updateDropoffEnabled(enabled));
+    if (!saved || !mounted) return; // 担当者の選択を閉じた → 保存しない（表示は保存先のまま）
+    _showSnack(enabled ? '帰りのお送りを「行う」にしました' : '帰りのお送りを「行わない」にしました',
+        AppColors.success);
   }
 
   // ── セクション: LINE応募の受付時間（Day 14）──────────────────

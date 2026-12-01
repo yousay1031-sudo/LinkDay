@@ -115,6 +115,12 @@ void main() {
 
   testWidgets('送迎の行: 長い住所でも、行きと帰りの車が 3 つの幅とも切れずに読める', (t) async {
     await setUpData(t);
+    // 帰りの車を出すのは、設定で「帰りのお送りも行う」のときだけ（2026-12-01）
+    final s0 = SettingsService.instance.getSettings();
+    SettingsService.instance.debugSetSettings(AppSettings(
+        facilityName: s0.facilityName,
+        maxStudentsPerDay: s0.maxStudentsPerDay,
+        dropoffEnabled: true));
     await io(t, () async {
       await CustomerService.instance.addCustomer(
           Customer(

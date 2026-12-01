@@ -518,9 +518,10 @@ void main() {
           find.descendant(
               of: banner, matching: find.text('お迎え：車が足りません。乗れない人数 7名')),
           findsOneWidget);
-      // 画面の上（タブより上）に出る
+      // 画面の上（タブより上）に出る。帰りのお送りを行わない設定（既定）では
+      // タブの代わりにお迎えの見出しを出す（2026-12-01）
       expect(t.getTopLeft(banner).dy,
-          lessThan(t.getTopLeft(find.byType(TabBar)).dy));
+          lessThan(t.getTopLeft(find.byKey(const Key('transportTabPickup'))).dy));
       expect(t.takeException(), isNull);
       await _unmount(t);
     });

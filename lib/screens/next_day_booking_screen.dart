@@ -762,6 +762,8 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
         c.id: c
     };
     final routes = TransportPlanService.instance.getRoutesByDate(_key(d));
+    // 設定で帰りのお送りを行わないときは、お送りの車を出さない
+    final dropoff = SettingsService.instance.getSettings().dropoffEnabled;
     // 利用する人が先、その中は名前の順
     final sorted = _ordered(d, entries, customers);
     return LayoutBuilder(builder: (context, box) {
@@ -789,7 +791,8 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
             attendanceAbsent: attendanceAbsent.contains(e.customerId),
             editable: _editable && c != null,
             busy: _busy.contains('use_${e.customerId}'),
-            routeParts: NextDayTransport.routeParts(e.customerId, routes),
+            routeParts: NextDayTransport.routeParts(e.customerId, routes,
+                includeDropoff: dropoff),
             routesExist: routes.isNotEmpty,
             pickup: pickup,
             onPickup: c == null ? null : () => _choosePickup(c, pickup),

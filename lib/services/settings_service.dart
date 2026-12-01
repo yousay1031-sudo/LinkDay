@@ -197,6 +197,7 @@ class SettingsService extends ChangeNotifier {
       // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
       staffPinEnabled: current.staffPinEnabled,
       journalActivityOptions: current.journalActivityOptions,
+      dropoffEnabled: current.dropoffEnabled,
     );
     await _save(updated, '事業所情報');
     debugPrint('[SettingsService] facility updated: $name');
@@ -228,6 +229,7 @@ class SettingsService extends ChangeNotifier {
       // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
       staffPinEnabled: current.staffPinEnabled,
       journalActivityOptions: current.journalActivityOptions,
+      dropoffEnabled: current.dropoffEnabled,
     );
     await _save(updated, '車両');
     debugPrint('[SettingsService] vehicles updated: count=$count');
@@ -258,6 +260,7 @@ class SettingsService extends ChangeNotifier {
       // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
       staffPinEnabled: current.staffPinEnabled,
       journalActivityOptions: current.journalActivityOptions,
+      dropoffEnabled: current.dropoffEnabled,
     );
     await _save(updated, '運営時間');
     debugPrint('[SettingsService] operating hours updated');
@@ -285,6 +288,7 @@ class SettingsService extends ChangeNotifier {
       // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
       staffPinEnabled: current.staffPinEnabled,
       journalActivityOptions: current.journalActivityOptions,
+      dropoffEnabled: current.dropoffEnabled,
     );
     await _save(updated, '事業所の位置');
     debugPrint('[SettingsService] geocode saved: $lat, $lng');
@@ -314,6 +318,7 @@ class SettingsService extends ChangeNotifier {
       // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
       staffPinEnabled: current.staffPinEnabled,
       journalActivityOptions: current.journalActivityOptions,
+      dropoffEnabled: current.dropoffEnabled,
     );
     await _save(updated, 'LINE応募の受付時間');
     debugPrint('[SettingsService] slotTtlHours updated: ${updated.slotTtlHours}');
@@ -351,6 +356,7 @@ class SettingsService extends ChangeNotifier {
       // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
       staffPinEnabled: current.staffPinEnabled,
       journalActivityOptions: current.journalActivityOptions,
+      dropoffEnabled: current.dropoffEnabled,
     );
     await _save(updated, '管理者 LINE userId');
     // 生の userId はログに出さない（設定有無のみ）
@@ -393,6 +399,7 @@ class SettingsService extends ChangeNotifier {
       // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
       staffPinEnabled: current.staffPinEnabled,
       journalActivityOptions: current.journalActivityOptions,
+      dropoffEnabled: current.dropoffEnabled,
     );
     await _save(updated, '空き枠通知');
     debugPrint('[SettingsService] vacancy notice updated: deadline=$safeDeadline');
@@ -419,8 +426,35 @@ class SettingsService extends ChangeNotifier {
       adminLineUserId: current.adminLineUserId,
       staffPinEnabled: current.staffPinEnabled,
       journalActivityOptions: options,
+      dropoffEnabled: current.dropoffEnabled,
     );
     await _save(updated, '業務日誌の内容の選択肢');
+  }
+
+  /// 「帰りのお送りも行う」を保存する（担当者が必要）。ほかの設定は変えない。
+  /// お送りのルートのデータは消さない（「行う」に戻すと今までどおり出る）。
+  Future<void> updateDropoffEnabled(bool enabled) async {
+    final current = getSettings();
+    final updated = AppSettings(
+      facilityName: current.facilityName,
+      facilityAddress: current.facilityAddress,
+      facilityLat: current.facilityLat,
+      facilityLng: current.facilityLng,
+      vehicleCount: current.vehicleCount,
+      vehicleNames: current.vehicleNames,
+      vehicleCapacities: current.vehicleCapacities,
+      maxStudentsPerDay: current.maxStudentsPerDay,
+      defaultPickupStart: current.defaultPickupStart,
+      defaultDropoffEnd: current.defaultDropoffEnd,
+      vacancyReplyDeadline: current.vacancyReplyDeadline,
+      vacancyMessageTemplate: current.vacancyMessageTemplate,
+      slotTtlHours: current.slotTtlHours,
+      adminLineUserId: current.adminLineUserId,
+      staffPinEnabled: current.staffPinEnabled,
+      journalActivityOptions: current.journalActivityOptions,
+      dropoffEnabled: enabled,
+    );
+    await _save(updated, '帰りのお送り');
   }
 
   /// "HH:mm" 形式として妥当か
