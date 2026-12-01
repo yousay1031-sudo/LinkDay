@@ -724,13 +724,17 @@ void main() {
       await _ms(t, 900);
     }
 
+    // 2026-12-01: 停留所の行にお迎え先の選び直し（押せる範囲 48）を足して行が高くなったので、
+    // 名前の中心からの距離ではなく、その停留所の行（ListTile）の範囲で数える
     int handlesInRow(_T t, String name) {
-      final row = t.getRect(find.text(name));
+      final row = t.getRect(find
+          .ancestor(of: find.text(name), matching: find.byType(ListTile))
+          .first);
       return find
           .byIcon(Icons.drag_handle)
           .evaluate()
           .map((e) => t.getRect(find.byElementPredicate((x) => x == e)))
-          .where((r) => (r.center.dy - row.center.dy).abs() < 24)
+          .where((r) => r.center.dy > row.top && r.center.dy < row.bottom)
           .length;
     }
 

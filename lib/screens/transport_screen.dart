@@ -1072,6 +1072,21 @@ class _TransportScreenState extends State<TransportScreen>
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(child: _buildActionBar(type, routes)),
+        // お迎えなしの児童の人数（人数のバッジとは別の行。狭い幅でボタンの文字を折らない）
+        if (type == TransportType.pickup &&
+            _scheduledCustomers.length > _pickupTargets.length)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text(
+                'お迎えなし ${_scheduledCustomers.length - _pickupTargets.length} 名'
+                '（利用はするが、送迎の車には乗せない）',
+                key: const Key('transportNoPickupCount_pickup'),
+                style: const TextStyle(
+                    fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+            ),
+          ),
         if (routes.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,
@@ -1105,7 +1120,6 @@ class _TransportScreenState extends State<TransportScreen>
     // お迎えは「お迎えなし」を数に入れない
     final count =
         isPickup ? _pickupTargets.length : _scheduledCustomers.length;
-    final none = isPickup ? _scheduledCustomers.length - count : 0;
     return Container(
       color: AppColors.background,
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
@@ -1132,9 +1146,7 @@ class _TransportScreenState extends State<TransportScreen>
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  isPickup
-                      ? 'お迎え $count 名${none > 0 ? '（お迎えなし $none 名）' : ''}'
-                      : '利用予定 $count 名',
+                  isPickup ? 'お迎え $count 名' : '利用予定 $count 名',
                   key: Key('transportCount_${type.name}'),
                   style: TextStyle(
                     fontSize: 12,
@@ -1448,6 +1460,21 @@ class _TransportScreenState extends State<TransportScreen>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildRouteCardHeader(route),
+          // ルートを作ったあとでお迎え先が変わった（狭い幅でも切れないよう、印とは別の行で説明）
+          if (_staleOf(route).isNotEmpty)
+            Padding(
+              key: ValueKey('${route.id}_staleNote'),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: const Text(
+                'ルートを作ったあとで、お迎え先が変わった児童がいます。'
+                '自動グループ分けか、停留所の除外・並べ替えでルートを直してください'
+                '（自動では組み直しません）。',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.error,
+                    fontWeight: FontWeight.w600),
+              ),
+            ),
           if (route.stops.isNotEmpty) _buildStopsList(route),
           _buildRouteCardFooter(route),
         ],
@@ -1520,7 +1547,7 @@ class _TransportScreenState extends State<TransportScreen>
                       _buildBadge('満員', AppColors.error),
                     // ルートを作ったあとでお迎え先が変わった（自動では組み直さない）
                     if (_staleOf(route).isNotEmpty)
-                      _buildStrongBadge('お迎え先が変わりました。ルートを直してください',
+                      _buildStrongBadge('お迎え先が変わりました',
                           key: ValueKey('${route.id}_stale')),
                   ],
                 ),
@@ -1866,17 +1893,30 @@ class _TransportScreenState extends State<TransportScreen>
             ),
         ],
       ),
-      subtitle: Text(
-        PickupPlan.stopPlaceText(stop),
-        key: ValueKey('${route.id}_stop_${index}_place'),
-        style: TextStyle(
-          fontSize: 11,
-          color: stop.address.isNotEmpty
-              ? AppColors.onSurfaceVariant
-              : AppColors.error,
-        ),
-        overflow: TextOverflow.ellipsis,
-      ),
+      // お迎え先（呼び名と住所）。お迎えのルートでは、ここを押して選び直す（押せる範囲 48）
+      subtitle: isPickup
+          ? Semantics(
+              container: true,
+              button: true,
+              label: '${stop.customerName}さんのお迎え先を変える。いまは'
+                  '${PickupPlan.stopPlaceText(stop)}',
+              excludeSemantics: true,
+              child: InkWell(
+                key: ValueKey('${route.id}_stop_${index}_pickup'),
+                onTap: () => _choosePickup(stop),
+                borderRadius: BorderRadius.circular(6),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Row(children: [
+                    const Icon(Icons.edit_location_alt_outlined,
+                        size: 16, color: AppColors.primary),
+                    const SizedBox(width: 4),
+                    Expanded(child: _stopPlaceText(stop, route, index)),
+                  ]),
+                ),
+              ),
+            )
+          : _stopPlaceText(stop, route, index),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1887,17 +1927,6 @@ class _TransportScreenState extends State<TransportScreen>
                   fontSize: 11, color: AppColors.onSurfaceVariant),
             ),
           const SizedBox(width: 4),
-          // お迎え先を選び直す（呼び名と住所を見て選ぶ。押せる範囲 48）
-          if (isPickup)
-            IconButton(
-              key: ValueKey('${route.id}_stop_${index}_pickup'),
-              icon: const Icon(Icons.edit_location_alt_outlined,
-                  size: 20, color: AppColors.primary),
-              onPressed: () => _choosePickup(stop),
-              tooltip: 'お迎え先を変える',
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-            ),
           // 印の大きさはそのまま、押せる範囲を 48 にする
           IconButton(
             key: ValueKey('${route.id}_stop_${index}_remove'),
@@ -1922,6 +1951,21 @@ class _TransportScreenState extends State<TransportScreen>
       dense: true,
     );
   }
+
+  /// 停留所のお迎え先（呼び名と住所。住所が無ければ赤で「住所未登録」）
+  Widget _stopPlaceText(
+          TransportStop stop, TransportVehicleRoute route, int index) =>
+      Text(
+        PickupPlan.stopPlaceText(stop),
+        key: ValueKey('${route.id}_stop_${index}_place'),
+        style: TextStyle(
+          fontSize: 11,
+          color: stop.address.isNotEmpty
+              ? AppColors.onSurfaceVariant
+              : AppColors.error,
+        ),
+        overflow: TextOverflow.ellipsis,
+      );
 
   // ── カードフッター ───────────────────────────────────────────
 

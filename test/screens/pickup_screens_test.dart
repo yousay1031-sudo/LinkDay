@@ -242,7 +242,8 @@ void main() {
       await ms(t, 900);
 
       // お迎えなし（p3）は数に入れない
-      expect(text(t, 'transportCount_pickup'), 'お迎え 2 名（お迎えなし 1 名）');
+      expect(text(t, 'transportCount_pickup'), 'お迎え 2 名');
+      expect(text(t, 'transportNoPickupCount_pickup'), 'お迎えなし 1 名（利用はするが、送迎の車には乗せない）');
       final route = TransportPlanService.instance.getPickupRoutes(keyOf(today)).single;
       expect(text(t, '${route.id}_stop_0_place'), '自宅　p1 の家');
       expect(find.byKey(ValueKey('${route.id}_stale')), findsNothing);
@@ -262,6 +263,7 @@ void main() {
       // ルートは組み直さない（停留所は元の住所のまま）。古いことが分かる印が出る
       expect(text(t, '${route.id}_stop_0_place'), '自宅　p1 の家');
       expect(find.byKey(ValueKey('${route.id}_stale')), findsOneWidget);
+      expect(find.byKey(ValueKey('${route.id}_staleNote')), findsOneWidget);
       expect(find.byKey(ValueKey('${route.id}_stop_0_pickupChanged')), findsOneWidget);
       expect(find.byKey(ValueKey('${route.id}_stop_1_pickupChanged')), findsNothing);
 
@@ -273,7 +275,8 @@ void main() {
       await ms(t, 600);
       expect(find.text('1/5名'), findsOneWidget);
       expect(find.byKey(ValueKey('${route.id}_noPickup')), findsOneWidget);
-      expect(text(t, 'transportCount_pickup'), 'お迎え 1 名（お迎えなし 2 名）');
+      expect(text(t, 'transportCount_pickup'), 'お迎え 1 名');
+      expect(text(t, 'transportNoPickupCount_pickup'), 'お迎えなし 2 名（利用はするが、送迎の車には乗せない）');
       expect(t.takeException(), isNull);
       // 選んだ値は予定に残る
       final p1 = WeeklyScheduleService.instance
