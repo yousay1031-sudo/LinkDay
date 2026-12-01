@@ -38,6 +38,9 @@ export function buildCustomer(n, now) {
   const area = AREAS[n % AREAS.length];
   const addresses = [`${area} ${n}番`];
   if (n % 4 === 0) addresses.push(`帯広市（検証用・祖父母宅）${n + 100}番`);
+  if (n % 8 === 0) addresses.push(`帯広市（検証用・第五中学校）${n + 200}番`);
+  // お迎え先の呼び名（3 人に 1 人は送迎場所1 の呼び名を空にする）
+  const labels = [n % 3 === 0 ? null : '自宅', '祖父母宅', '五中'];
   const transportLocations = addresses.map((address, i) => {
     const k = (n + i) % 5;
     let lat = null, lng = null, status = 'unresolved';
@@ -52,7 +55,7 @@ export function buildCustomer(n, now) {
     } else if (k === 3) {
       status = 'failed';
     }
-    return { address, lat, lng, status, formattedAddress: null, types: [] };
+    return { address, lat, lng, status, formattedAddress: null, types: [], label: labels[i] };
   });
   const expiry = n % 10 === 4 ? addDays(now, 5 + (n % 20)) : addDays(now, 200 + n);
   return {
@@ -75,8 +78,17 @@ export function buildCustomer(n, now) {
       transportLocations,
       notes: n % 7 === 0 ? 'ダミー備考: アレルギー確認の表示テスト用' : null,
       isActive: n <= CUSTOMER_COUNT,
+      ...usualPickupOf(n),
     },
   };
+}
+
+/** ふだんのお迎え先（lib/verify/verify_seed.dart の _usualPickupOf と同じ規則） */
+export function usualPickupOf(n) {
+  if (n % 10 === 7) return { usualPickupIndex: null, usualNoPickup: true };
+  if (n % 8 === 0) return { usualPickupIndex: 2, usualNoPickup: false };
+  if (n % 12 === 4) return { usualPickupIndex: 1, usualNoPickup: false };
+  return { usualPickupIndex: null, usualNoPickup: false };
 }
 
 /** JS の値 → Firestore REST の値（lat/lng など小数は doubleValue） */

@@ -119,12 +119,17 @@ class VerifySeed {
       [3, 4, 5],
     ];
     final days = dayPatterns[n % dayPatterns.length];
-    final locCount = n % 4 == 0 ? 2 : 1;
     final area = _areas[n % _areas.length];
     final locations = [
       '$area $n番',
-      if (locCount == 2) '帯広市（検証用・祖父母宅）${n + 100}番',
+      if (n % 4 == 0) '帯広市（検証用・祖父母宅）${n + 100}番',
+      if (n % 8 == 0) '帯広市（検証用・第五中学校）${n + 200}番',
     ];
+    // お迎え先の呼び名（3 人に 1 人は送迎場所1 の呼び名を空にする）
+    final labels = <String?>[n % 3 == 0 ? null : '自宅', '祖父母宅', '五中']
+        .take(locations.length)
+        .toList();
+    final usual = _usualPickupOf(n);
     // 座標: 解決済み / 手動 / 未解決 / 失敗 を混ぜる（位置確認画面の確認用）
     final lats = <double?>[];
     final lngs = <double?>[];
@@ -181,7 +186,20 @@ class VerifySeed {
       transportLocationLats: lats,
       transportLocationLngs: lngs,
       transportLocationStatus: status,
+      transportLocationLabels: labels,
+      usualPickupIndex: usual.$1,
+      usualNoPickup: usual.$2,
     );
+  }
+
+  /// ふだんのお迎え先（tool/verify/dummy_customers.mjs の usualPickupOf と同じ規則）。
+  /// 10 人に 1 人は「お迎えなし」、8 の倍数は送迎場所3（五中）、12 で割って 4 余る児童は
+  /// 送迎場所2（祖父母宅）、ほかは未設定（送迎場所1）
+  static (int?, bool) _usualPickupOf(int n) {
+    if (n % 10 == 7) return (null, true);
+    if (n % 8 == 0) return (2, false);
+    if (n % 12 == 4) return (1, false);
+    return (null, false);
   }
 
   /// 先週・今週・来週の週間利用計画（tool/verify/dummy_schedule.mjs と同じ規則）。

@@ -10,7 +10,7 @@ import 'customer_import_service.dart';
 /// 顧客テンプレート生成 / エクスポート
 ///
 /// 生成物は linkday_customer_sample.xlsx と同じ構造:
-///   - 「顧客マスタ」シート: 16 列ヘッダー + データ
+///   - 「顧客マスタ」シート: 20 列ヘッダー（16 列 + お迎え先の 4 列）+ データ
 ///   - 「📋 使い方」シート: 項目説明
 class CustomerExportService {
   CustomerExportService._();
@@ -50,6 +50,8 @@ class CustomerExportService {
     ['定期利用曜日', 'カンマ区切り。月,火,水,木,金,土から選択', '月,水,金'],
     ['送迎場所1〜3', '迎え・送り場所。3箇所まで登録可', '北海道帯広市西4条南10丁目'],
     ['備考', 'アレルギー・配慮事項など', 'アレルギー：そば'],
+    ['送迎場所1〜3の呼び名', 'お迎え先の呼び名（空でもよい）', '自宅 / 五中 / 母職場'],
+    ['ふだんのお迎え先', '1・2・3（送迎場所の番号）、呼び名、または「お迎えなし」。空は未設定（送迎場所1）', '1'],
     [null, null, null],
     ['【テストデータの特徴】', null, null],
     ['・ふりがな', '山田/田中などはカナ、鈴木/伊藤/中村などはひらがな（自動変換テスト用）', null],
@@ -76,8 +78,9 @@ class CustomerExportService {
   Uint8List exportCustomersCsv(List<Customer> customers) =>
       _buildCsv(customers.map(customerToRow).toList());
 
-  /// Customer → 16 列
+  /// Customer → 20 列（16 列 + お迎え先の 4 列）
   static List<Object?> customerToRow(Customer c) {
+    final usual = c.usualPickup;
     String? loc(int i) => i < c.transportLocations.length ? c.transportLocations[i] : null;
     const labels = {1: '月', 2: '火', 3: '水', 4: '木', 5: '金', 6: '土', 7: '日'};
     return [
@@ -97,6 +100,14 @@ class CustomerExportService {
       loc(1),
       loc(2),
       c.notes,
+      c.transportLabel(0),
+      c.transportLabel(1),
+      c.transportLabel(2),
+      usual == null
+          ? null
+          : usual.isNone
+              ? 'お迎えなし'
+              : '${usual.index! + 1}',
     ];
   }
 
@@ -116,13 +127,13 @@ class CustomerExportService {
       backgroundColorHex: ExcelColor.fromHexString('#FFE0B2'),
       horizontalAlign: HorizontalAlign.Center,
     );
-    for (int c = 0; c < kCustomerImportHeaders.length; c++) {
+    for (int c = 0; c < kCustomerImportAllHeaders.length; c++) {
       final idx = CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0);
-      master.updateCell(idx, TextCellValue(kCustomerImportHeaders[c]), cellStyle: headerStyle);
+      master.updateCell(idx, TextCellValue(kCustomerImportAllHeaders[c]), cellStyle: headerStyle);
     }
     for (int r = 0; r < dataRows.length; r++) {
       final row = dataRows[r];
-      for (int c = 0; c < kCustomerImportHeaders.length; c++) {
+      for (int c = 0; c < kCustomerImportAllHeaders.length; c++) {
         final v = c < row.length ? row[c] : null;
         final idx = CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1);
         final cv = _toCellValue(v);
@@ -130,7 +141,10 @@ class CustomerExportService {
       }
     }
     // 列幅
-    const widths = <double>[14, 16, 12, 6, 14, 14, 14, 24, 14, 12, 10, 16, 30, 20, 18, 28];
+    const widths = <double>[
+      14, 16, 12, 6, 14, 14, 14, 24, 14, 12, 10, 16, 30, 20, 18, 28, //
+      14, 14, 14, 14,
+    ];
     for (int c = 0; c < widths.length; c++) {
       master.setColumnWidth(c, widths[c]);
     }
@@ -178,9 +192,9 @@ class CustomerExportService {
     }
 
     final rows = <List<String>>[
-      List<String>.from(kCustomerImportHeaders),
+      List<String>.from(kCustomerImportAllHeaders),
       ...dataRows.map((r) => List<String>.generate(
-          kCustomerImportHeaders.length, (i) => i < r.length ? fmt(r[i]) : '')),
+          kCustomerImportAllHeaders.length, (i) => i < r.length ? fmt(r[i]) : '')),
     ];
     final csv = const ListToCsvConverter(eol: '\r\n').convert(rows);
     final body = utf8.encode(csv);

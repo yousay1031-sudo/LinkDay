@@ -11,7 +11,7 @@ import '../widgets/motion/app_spinner.dart';
 /// 利用者インポート（Excel / CSV）
 ///
 /// 遷移: 1. ファイル選択 → 2. プレビュー → 3. 重複確認ダイアログ → 4. 結果
-/// 仕様正本: linkday_customer_sample.xlsx「顧客マスタ」16 列
+/// 仕様正本: linkday_customer_sample.xlsx「顧客マスタ」16 列 + お迎え先の 4 列
 class CustomerImportScreen extends StatefulWidget {
   const CustomerImportScreen({super.key, this.executeOverride});
 
@@ -425,16 +425,16 @@ class _CustomerImportScreenState extends State<CustomerImportScreen> {
             ),
           ),
           const SizedBox(height: 20),
-          const Text('取り込み列（16 列・正本: 顧客マスタ シート）',
+          const Text('取り込み列（20 列・正本: 顧客マスタ シート。後ろの 4 列は無くてもよい）',
               style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (int i = 0; i < kCustomerImportHeaders.length; i++)
+              for (int i = 0; i < kCustomerImportAllHeaders.length; i++)
                 Chip(
-                  label: Text(kCustomerImportHeaders[i],
+                  label: Text(kCustomerImportAllHeaders[i],
                       style: const TextStyle(fontSize: 11)),
                   visualDensity: VisualDensity.compact,
                   backgroundColor: i == 0
@@ -1183,7 +1183,7 @@ class _SampleTableState extends State<_SampleTable> {
         columns: [
           const DataColumn(label: Text('行')),
           const DataColumn(label: Text('状態')),
-          for (final h in kCustomerImportHeaders) DataColumn(label: Text(h)),
+          for (final h in kCustomerImportAllHeaders) DataColumn(label: Text(h)),
         ],
         rows: [
           for (final r in rows)
@@ -1196,7 +1196,7 @@ class _SampleTableState extends State<_SampleTable> {
               cells: [
                 DataCell(Text('${r.rowNumber}')),
                 DataCell(_statusChip(r)),
-                for (int i = 0; i < kCustomerImportHeaders.length; i++)
+                for (int i = 0; i < kCustomerImportAllHeaders.length; i++)
                   DataCell(
                     ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 160),

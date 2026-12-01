@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import '../data/audit.dart' show readTimestamp;
 import '../data/fs_values.dart';
+import 'pickup_choice.dart';
 
 /// 顧客（児童）モデル
 ///
@@ -68,6 +69,19 @@ class Customer {
   /// 在籍終了にした日時（在籍中・未記録は null）。Firestore のみ。
   DateTime? deactivatedAt;
 
+  // ── お迎え先（2026-12-01 追加）────────────────────────────────
+  // 事業所が行うのはお迎えだけ。送迎場所 1〜3 をお迎え先の候補として使う。
+
+  /// 送迎場所 i の呼び名（例: 自宅・五中・母職場。空・未設定は null）。
+  /// 長さは transportLocations と同じにそろえる。
+  List<String?> transportLocationLabels;
+
+  /// ふだんのお迎え先（送迎場所の番号 0〜2。未設定は null）
+  int? usualPickupIndex;
+
+  /// ふだんは「お迎えなし」（true のとき [usualPickupIndex] は使わない）
+  bool usualNoPickup;
+
   Customer({
     String? id,
     required this.name,
@@ -94,6 +108,9 @@ class Customer {
     List<String?>? transportLocationFormatted,
     List<String?>? transportLocationTypes,
     this.deactivatedAt,
+    List<String?>? transportLocationLabels,
+    this.usualPickupIndex,
+    this.usualNoPickup = false,
   })  : id = id ?? const Uuid().v4(),
         regularDays = regularDays ?? [],
         transportLocations = transportLocations ?? [],
@@ -108,7 +125,9 @@ class Customer {
         transportLocationFormatted = _alignStrings(
             transportLocationFormatted, (transportLocations ?? []).length),
         transportLocationTypes = _alignStrings(
-            transportLocationTypes, (transportLocations ?? []).length);
+            transportLocationTypes, (transportLocations ?? []).length),
+        transportLocationLabels = _alignStrings(
+            transportLocationLabels, (transportLocations ?? []).length);
 
   // ── Day 8: 座標ステータス定数 ──
   static const String locUnresolved = 'unresolved';
@@ -183,6 +202,38 @@ class Customer {
         : null;
     if (raw == null || raw.trim().isEmpty) return const [];
     return raw.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+  }
+
+  /// 送迎場所 1〜3 の入力欄（空欄を含む）の番号 [i] が、空欄を詰めて保存したあとの
+  /// 何番目になるか（その欄が空・範囲外なら null）。顧客の編集と取り込みで使う。
+  static int? compactedIndex(List<String> slots, int? i) {
+    if (i == null || i < 0 || i >= slots.length) return null;
+    if (slots[i].trim().isEmpty) return null;
+    var n = 0;
+    for (var k = 0; k < i; k++) {
+      if (slots[k].trim().isNotEmpty) n++;
+    }
+    return n;
+  }
+
+  /// 送迎場所 i の呼び名（未設定は null）
+  String? transportLabel(int i) {
+    final v = i >= 0 && i < transportLocationLabels.length
+        ? transportLocationLabels[i]?.trim()
+        : null;
+    return (v == null || v.isEmpty) ? null : v;
+  }
+
+  /// 送迎場所 i の表示名（呼び名、無ければ「送迎場所N」）
+  String transportPlaceName(int i) =>
+      PickupChoice.placeName(transportLocationLabels, i);
+
+  /// ふだんのお迎え先（未設定なら null。登録の無い番号も null）
+  PickupChoice? get usualPickup {
+    if (usualNoPickup) return const PickupChoice.none();
+    final i = usualPickupIndex;
+    if (i == null || i < 0 || i >= transportLocations.length) return null;
+    return PickupChoice.location(i);
   }
 
   /// 採用根拠メタデータが記録されているか（旧データは false）
@@ -273,6 +324,10 @@ class Customer {
     List<String>? transportLocationStatus,
     List<String?>? transportLocationFormatted,
     List<String?>? transportLocationTypes,
+    List<String?>? transportLocationLabels,
+    int? usualPickupIndex,
+    bool? usualNoPickup,
+    bool clearUsualPickup = false,
   }) {
     return Customer(
       id: id,
@@ -305,6 +360,12 @@ class Customer {
       transportLocationTypes:
           transportLocationTypes ?? List<String?>.from(this.transportLocationTypes),
       deactivatedAt: deactivatedAt,
+      transportLocationLabels: transportLocationLabels ??
+          List<String?>.from(this.transportLocationLabels),
+      usualPickupIndex: clearUsualPickup
+          ? null
+          : (usualPickupIndex ?? this.usualPickupIndex),
+      usualNoPickup: usualNoPickup ?? this.usualNoPickup,
     );
   }
 
@@ -318,6 +379,8 @@ class Customer {
   static const String fIsActive = 'isActive';
   static const String fDeactivatedAt = 'deactivatedAt';
   static const String fCurrentMonthUsedDays = 'currentMonthUsedDays';
+  static const String fUsualPickupIndex = 'usualPickupIndex';
+  static const String fUsualNoPickup = 'usualNoPickup';
 
   /// 業務データの項目（記録欄・日時を除く）。差分の比較にも使う。
   Map<String, dynamic> toFirestoreData() => {
@@ -343,10 +406,13 @@ class Customer {
               'status': transportStatus(i),
               'formattedAddress': transportFormatted(i),
               'types': transportTypes(i),
+              'label': transportLabel(i),
             },
         ],
         'notes': notes,
         fIsActive: isActive,
+        fUsualPickupIndex: usualPickupIndex,
+        fUsualNoPickup: usualNoPickup,
       };
 
   factory Customer.fromFirestore(String id, Map<String, dynamic> d) {
@@ -388,6 +454,13 @@ class Customer {
         for (final t in types) t.isEmpty ? null : t.join(','),
       ],
       deactivatedAt: readTimestamp(d[fDeactivatedAt]),
+      transportLocationLabels: [
+        for (final l in locs) readString(l['label']),
+      ],
+      usualPickupIndex: d[fUsualPickupIndex] is num
+          ? (d[fUsualPickupIndex] as num).toInt()
+          : null,
+      usualNoPickup: d[fUsualNoPickup] == true,
     );
   }
 }

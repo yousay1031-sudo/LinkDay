@@ -6,6 +6,7 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 import '../data/staff_session.dart';
 import '../models/customer.dart';
+import '../models/pickup_choice.dart';
 import '../services/customer_service.dart';
 import '../services/maps_js_service.dart';
 import '../services/monthly_usage_service.dart';
@@ -71,6 +72,14 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
   late final TextEditingController _transport1Ctrl;
   late final TextEditingController _transport2Ctrl;
   late final TextEditingController _transport3Ctrl;
+
+  /// 送迎場所 1〜3 の呼び名（例: 自宅・五中・母職場。空でもよい）
+  final List<TextEditingController> _labelCtrls =
+      List.generate(3, (_) => TextEditingController());
+
+  /// ふだんのお迎え先（入力欄の番号 0〜2、[_usualNone] = お迎えなし、null = 未設定）
+  int? _usualPickup;
+  static const int _usualNone = -1;
 
   // ── 状態 ───────────────────────────────────────────────────────────
   DateTime? _birthday;
@@ -138,6 +147,13 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     _monthlyAvailableDays = c?.monthlyAvailableDays ?? 23;
     _currentMonthUsedDays = c?.currentMonthUsedDays ?? 0;
     _regularDays = List.from(c?.regularDays ?? []);
+    if (c != null) {
+      for (int i = 0; i < 3 && i < c.transportLocations.length; i++) {
+        _labelCtrls[i].text = c.transportLabel(i) ?? '';
+      }
+      final u = c.usualPickup;
+      _usualPickup = u == null ? null : (u.isNone ? _usualNone : u.index);
+    }
   }
 
   @override
@@ -153,6 +169,9 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     _transport1Ctrl.dispose();
     _transport2Ctrl.dispose();
     _transport3Ctrl.dispose();
+    for (final c in _labelCtrls) {
+      c.dispose();
+    }
     super.dispose();
   }
 
@@ -459,16 +478,26 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
       final locStatus = <String>[];
       final locFormatted = <String?>[];
       final locTypes = <String?>[];
+      final locLabels = <String?>[];
       for (int i = 0; i < 3; i++) {
         final t = _transportCtrl(i).text.trim();
         if (t.isEmpty) continue;
         transportLocations.add(t);
+        final label = _labelCtrls[i].text.trim();
+        locLabels.add(label.isEmpty ? null : label);
         locLats.add(_locLats[i]);
         locLngs.add(_locLngs[i]);
         locStatus.add(_locStatus[i]);
         locFormatted.add(_locFormatted[i]);
         locTypes.add(_locTypes[i]);
       }
+      // ふだんのお迎え先: 空欄を詰めたあとの番号に直す（空欄を選んでいたら未設定）
+      final usualNone = _usualPickup == _usualNone;
+      final usualIndex = usualNone
+          ? null
+          : Customer.compactedIndex(
+              [for (int i = 0; i < 3; i++) _transportCtrl(i).text],
+              _usualPickup);
 
       if (_isEditing) {
         final updated = Customer(
@@ -503,6 +532,9 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
           transportLocationStatus: locStatus,
           transportLocationFormatted: locFormatted,
           transportLocationTypes: locTypes,
+          transportLocationLabels: locLabels,
+          usualPickupIndex: usualIndex,
+          usualNoPickup: usualNone,
         );
         await CustomerService.instance.updateCustomer(updated);
       } else {
@@ -535,6 +567,9 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
           transportLocationStatus: locStatus,
           transportLocationFormatted: locFormatted,
           transportLocationTypes: locTypes,
+          transportLocationLabels: locLabels,
+          usualPickupIndex: usualIndex,
+          usualNoPickup: usualNone,
         );
         await CustomerService.instance.addCustomer(customer);
       }
@@ -1356,13 +1391,79 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
             ),
             textInputAction: TextInputAction.next,
           ),
+          const SizedBox(height: 8),
+          // お迎え先の呼び名（空でもよい）
+          TextFormField(
+            key: Key('customerLocLabel_$i'),
+            controller: _labelCtrls[i],
+            maxLength: 20,
+            decoration: InputDecoration(
+              labelText: '送迎場所${i + 1}の呼び名',
+              hintText: const ['例: 自宅', '例: 五中', '例: 母職場'][i],
+              prefixIcon: const Icon(Icons.label_outline, size: 18),
+              counterText: '',
+            ),
+            onChanged: (_) => setState(() {}),
+            textInputAction: TextInputAction.next,
+          ),
           const SizedBox(height: 6),
           _buildLocationCoordRow(i),
         ],
+        const SizedBox(height: 14),
+        _buildUsualPickup(),
         const SizedBox(height: 6),
         const Text(
           '※ 座標は送迎ルート最適化で使用します。未解決のままでも保存できます'
           '（送迎計画実行時に自動ジオコーディングされます）。',
+          style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+
+  /// ふだんのお迎え先（送迎場所 1〜3 のうち住所のある欄、または「お迎えなし」）。
+  /// 計画では、前回の予定で選んだお迎え先が無いときにこの値が最初から選ばれる。
+  Widget _buildUsualPickup() {
+    String name(int i) {
+      final l = _labelCtrls[i].text.trim();
+      return l.isEmpty ? '送迎場所${i + 1}' : l;
+    }
+
+    final options = <(int?, String)>[
+      (null, '未設定（送迎場所1）'),
+      for (int i = 0; i < 3; i++)
+        if (_transportCtrl(i).text.trim().isNotEmpty) (i, name(i)),
+      (_usualNone, PickupChoice.noneLabel),
+    ];
+    // 住所を消した欄が選ばれていたら未設定として表示する
+    final value =
+        options.any((o) => o.$1 == _usualPickup) ? _usualPickup : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'ふだんのお迎え先',
+          style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          key: const Key('customerUsualPickup'),
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (v, label) in options)
+              SelectChip(
+                key: Key('customerUsualPickup_${v ?? 'unset'}'),
+                label: label,
+                selected: value == v,
+                onSelected: (_) => setState(() => _usualPickup = v),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '※ 計画では、前回の予定で選んだお迎え先が最初から選ばれます。'
+          '前回が無いときにこの値を使います。',
           style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
         ),
       ],

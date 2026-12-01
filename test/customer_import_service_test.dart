@@ -395,7 +395,8 @@ void main() {
     test('テンプレート xlsx は正本と同じ構造で再取り込み可能', () {
       final bytes = CustomerExportService.instance.buildTemplateXlsx();
       final p = svc.parse(fileName: 't.xlsx', bytes: bytes, existingCustomers: const []);
-      expect(p.headers, kCustomerImportHeaders);
+      // 16 列の後ろにお迎え先の 4 列（2026-12-01）
+      expect(p.headers, kCustomerImportAllHeaders);
       expect(p.validRows, 10);
       expect(p.rows[0].customer!.recipientCertExpiry, DateTime(2026, 6, 30));
       expect(p.rows[0].customer!.regularDays, [1, 3, 5]);

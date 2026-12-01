@@ -54,6 +54,8 @@ void main() {
           'status': 'resolved',
           'formattedAddress': '北海道帯広市西2条',
           'types': ['street_address', 'premise'],
+          // 2026-12-01: お迎え先の呼び名（空は null）
+          'label': null,
         },
         {
           'address': '祖父母宅（見本）',
@@ -62,6 +64,7 @@ void main() {
           'status': 'failed',
           'formattedAddress': null,
           'types': <String>[],
+          'label': null,
         },
       ]);
       expect(stored['updatedByStaffName'], '職員 冬子');

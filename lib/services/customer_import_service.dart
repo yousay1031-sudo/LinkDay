@@ -29,6 +29,12 @@ import 'customer_service.dart';
 // 14  送迎場所2       → transportLocations[1]
 // 15  送迎場所3       → transportLocations[2]
 // 16  備考            → notes
+// ── 2026-12-01 追加（16 列の後ろ。無いファイルも今までどおり取り込める）──
+// 17  送迎場所1の呼び名 → transportLocationLabels[0]
+// 18  送迎場所2の呼び名 → transportLocationLabels[1]
+// 19  送迎場所3の呼び名 → transportLocationLabels[2]
+// 20  ふだんのお迎え先  → usualPickupIndex / usualNoPickup
+//                        （1・2・3、送迎場所1〜3、呼び名、お迎えなし。空は未設定）
 // ════════════════════════════════════════════════════════════════
 
 /// 正本ヘッダー（16列・順序固定）
@@ -49,6 +55,20 @@ const List<String> kCustomerImportHeaders = [
   '送迎場所2',
   '送迎場所3',
   '備考',
+];
+
+/// お迎え先の列（16 列の後ろに足した 4 列。無いファイルも取り込める）
+const List<String> kCustomerImportPickupHeaders = [
+  '送迎場所1の呼び名',
+  '送迎場所2の呼び名',
+  '送迎場所3の呼び名',
+  'ふだんのお迎え先',
+];
+
+/// 書き出し・テンプレートの列（16 列 + お迎え先の 4 列）
+const List<String> kCustomerImportAllHeaders = [
+  ...kCustomerImportHeaders,
+  ...kCustomerImportPickupHeaders,
 ];
 
 /// Excel 側のシート名（これのみ解釈する）
@@ -100,8 +120,12 @@ class ParsedCustomerRow {
   /// ファイル上の行番号（1 始まり・ヘッダーが 1 行目）
   final int rowNumber;
 
-  /// 元のセル文字列（プレビュー表示用・16 列）
+  /// 元のセル文字列（プレビュー表示用・20 列）
   final List<String> rawCells;
+
+  /// ファイルにお迎え先の列（呼び名・ふだんのお迎え先）がある。
+  /// 無いファイルで上書きするときは、登録済みの呼び名とふだんのお迎え先を残す。
+  final bool hasPickupColumns;
 
   /// 解析結果（必須エラー時は null）
   final Customer? customer;
@@ -122,6 +146,7 @@ class ParsedCustomerRow {
     required this.errors,
     required this.warnings,
     this.duplicate,
+    this.hasPickupColumns = false,
   });
 
   bool get isValid => customer != null && errors.isEmpty;
@@ -144,6 +169,7 @@ class ParsedCustomerRow {
         errors: errors,
         warnings: warnings,
         duplicate: d,
+        hasPickupColumns: hasPickupColumns,
       );
 }
 
@@ -307,6 +333,15 @@ class CustomerImportService {
                 existing: dup.existing,
                 incoming: c,
               );
+              // お迎え先の列が無いファイル: 登録済みの呼び名・ふだんのお迎え先を
+              // 住所の一致で引き継ぐ（列があるファイルはファイルの内容にする）
+              final pickup = row.hasPickupColumns
+                  ? (
+                      labels: List<String?>.from(c.transportLocationLabels),
+                      usualIndex: c.usualPickupIndex,
+                      usualNone: c.usualNoPickup,
+                    )
+                  : _carryOverPickup(existing: dup.existing, incoming: c);
               final merged = Customer(
                 id: dup.existing.id,
                 name: c.name,
@@ -332,6 +367,9 @@ class CustomerImportService {
                 transportLocationStatus: carried.status,
                 transportLocationFormatted: carried.formatted,
                 transportLocationTypes: carried.types,
+                transportLocationLabels: pickup.labels,
+                usualPickupIndex: pickup.usualIndex,
+                usualNoPickup: pickup.usualNone,
               );
               await CustomerService.instance.updateCustomer(merged);
               overwritten++;
@@ -517,6 +555,10 @@ class CustomerImportService {
       13: ['送迎場所2', '送迎場所２'],
       14: ['送迎場所3', '送迎場所３'],
       15: ['備考', 'メモ', '注意事項'],
+      16: ['送迎場所1の呼び名', '送迎場所１の呼び名'],
+      17: ['送迎場所2の呼び名', '送迎場所２の呼び名'],
+      18: ['送迎場所3の呼び名', '送迎場所３の呼び名'],
+      19: ['ふだんのお迎え先', 'お迎え先'],
     };
 
     final normHeaders = headerRow.map(norm).toList();
@@ -532,7 +574,9 @@ class CustomerImportService {
     // ヘッダーがほぼ一致しない → 位置ベース
     if (map.length < 3) {
       map.clear();
-      for (int i = 0; i < kCustomerImportHeaders.length && i < headerRow.length; i++) {
+      for (int i = 0;
+          i < kCustomerImportAllHeaders.length && i < headerRow.length;
+          i++) {
         map[i] = i;
       }
       debugPrint('[CustomerImport] header mismatch → positional mapping');
@@ -559,9 +603,10 @@ class CustomerImportService {
     String? text(int logical) => _str(cell(logical));
 
     final rawCells = List<String>.generate(
-      kCustomerImportHeaders.length,
+      kCustomerImportAllHeaders.length,
       (i) => _displayStr(cell(i)),
     );
+    final hasPickupColumns = [16, 17, 18, 19].any(colIndex.containsKey);
 
     // 1. 氏名（必須）
     final name = text(0);
@@ -573,6 +618,7 @@ class CustomerImportService {
         customer: null,
         errors: errors,
         warnings: warnings,
+        hasPickupColumns: hasPickupColumns,
       );
     }
 
@@ -641,12 +687,39 @@ class CustomerImportService {
     }
 
     // 13-15. 送迎場所（文字列のまま保存。geocode は Day 8）
-    final locations = <String>[
-      for (final i in [12, 13, 14])
-        if ((text(i) ?? '').isNotEmpty) text(i)!,
-    ];
+    // 17-19. 呼び名は同じ番号の送迎場所と組にして、空欄を詰める
+    final slots = [for (final i in [12, 13, 14]) text(i) ?? ''];
+    final slotLabels = [for (final i in [16, 17, 18]) text(i) ?? ''];
+    final locations = <String>[];
+    final labels = <String?>[];
+    for (int k = 0; k < 3; k++) {
+      if (slots[k].isEmpty) {
+        if (slotLabels[k].isNotEmpty) {
+          warnings.add('送迎場所${k + 1} が空のため、呼び名「${slotLabels[k]}」は使いません');
+        }
+        continue;
+      }
+      locations.add(slots[k]);
+      labels.add(slotLabels[k].isEmpty ? null : slotLabels[k]);
+    }
     if (locations.isEmpty) {
       warnings.add('送迎場所1 が空です');
+    }
+
+    // 20. ふだんのお迎え先
+    final usualRaw = text(19) ?? '';
+    final usual = parseUsualPickup(usualRaw, slotLabels);
+    int? usualIndex;
+    var usualNone = false;
+    if (usual == UsualPickupParse.none) {
+      usualNone = true;
+    } else if (usual is int) {
+      usualIndex = Customer.compactedIndex(slots, usual);
+      if (usualIndex == null) {
+        warnings.add('ふだんのお迎え先「$usualRaw」の送迎場所が空のため、未設定にしました');
+      }
+    } else if (usualRaw.isNotEmpty) {
+      warnings.add('ふだんのお迎え先「$usualRaw」を解釈できないため、未設定にしました');
     }
 
     // 16. 備考
@@ -667,6 +740,9 @@ class CustomerImportService {
       regularDays: regularDays,
       transportLocations: locations,
       notes: notes,
+      transportLocationLabels: labels,
+      usualPickupIndex: usualIndex,
+      usualNoPickup: usualNone,
     );
 
     return ParsedCustomerRow(
@@ -675,6 +751,7 @@ class CustomerImportService {
       customer: customer,
       errors: errors,
       warnings: warnings,
+      hasPickupColumns: hasPickupColumns,
     );
   }
 
@@ -809,6 +886,57 @@ class CustomerImportService {
       formatted: formatted,
       types: types,
     );
+  }
+
+  /// お迎え先の列が無いファイルで上書きするとき: 登録済みの呼び名とふだんのお迎え先を、
+  /// 住所が同じ送迎場所に引き継ぐ（住所が無くなった場所の呼び名・お迎え先は消える）
+  static ({List<String?> labels, int? usualIndex, bool usualNone})
+      _carryOverPickup({required Customer existing, required Customer incoming}) {
+    String normAddr(String s) =>
+        s.replaceAll(RegExp(r'[\s　]+'), '').trim().toLowerCase();
+    int? find(String addr) {
+      for (int i = 0; i < incoming.transportLocations.length; i++) {
+        if (normAddr(incoming.transportLocations[i]) == normAddr(addr)) {
+          return i;
+        }
+      }
+      return null;
+    }
+
+    final labels =
+        List<String?>.filled(incoming.transportLocations.length, null);
+    for (int i = 0; i < existing.transportLocations.length; i++) {
+      final j = find(existing.transportLocations[i]);
+      if (j != null) labels[j] = existing.transportLabel(i);
+    }
+    final u = existing.usualPickupIndex;
+    final usualIndex =
+        (u != null && u >= 0 && u < existing.transportLocations.length)
+            ? find(existing.transportLocations[u])
+            : null;
+    return (
+      labels: labels,
+      usualIndex: usualIndex,
+      usualNone: existing.usualNoPickup,
+    );
+  }
+
+  /// 「ふだんのお迎え先」の列: 1〜3・送迎場所1〜3・呼び名 → 番号（0 始まり・詰める前）、
+  /// 「お迎えなし」「なし」→ [UsualPickupParse.none]、空・解釈できない → null
+  static Object? parseUsualPickup(String raw, List<String> slotLabels) {
+    final s = raw.replaceAll(RegExp(r'[\s　]+'), '');
+    if (s.isEmpty) return null;
+    if (s == 'お迎えなし' || s == 'なし' || s == '無し' || s == '送迎なし') {
+      return UsualPickupParse.none;
+    }
+    const digits = {'1': 0, '2': 1, '3': 2, '１': 0, '２': 1, '３': 2};
+    final m = RegExp(r'^(?:送迎場所)?([123１２３])$').firstMatch(s);
+    if (m != null) return digits[m.group(1)!];
+    for (int i = 0; i < slotLabels.length; i++) {
+      final l = slotLabels[i].replaceAll(RegExp(r'[\s　]+'), '');
+      if (l.isNotEmpty && l == s) return i;
+    }
+    return null;
   }
 
   static String? _nameBirthdayKey(String name, DateTime? b) {
@@ -957,3 +1085,6 @@ class CustomerImportService {
     return list;
   }
 }
+
+/// [CustomerImportService.parseUsualPickup] の「お迎えなし」
+enum UsualPickupParse { none }
