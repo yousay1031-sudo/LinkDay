@@ -1240,7 +1240,8 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
   // ── セクション4: 定期利用 ─────────────────────────────────────────────
 
   Widget _buildRegularInfo() {
-    const dayLabels = {1: '月', 2: '火', 3: '水', 4: '木', 5: '金', 6: '土'};
+    // 2026-12-01: 日曜も選べる（日曜を含む児童が見えて、選び直せるように）
+    const dayLabels = {1: '月', 2: '火', 3: '水', 4: '木', 5: '金', 6: '土', 7: '日'};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

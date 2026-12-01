@@ -46,9 +46,9 @@ void main() {
       expect(w.slotForDay(7)!.entries.map((e) => e.customerId), [c.id]);
     });
 
-    test('表示の曜日（regularDayLabels）には「日」が出ない（月〜土だけ）', () {
+    test('表示の曜日（regularDayLabels）に「日」が出る（2026-12-01 に直した）', () {
       final c = parseOne(row('日曜 太郎', 'ニチヨウ タロウ', days: '月・日')).customer!;
-      expect(c.regularDayLabels, ['月'], reason: '日曜は表示から落ちる（記録のため）');
+      expect(c.regularDayLabels, ['月', '日']);
     });
 
     test('書き出しには「日」が出る', () {

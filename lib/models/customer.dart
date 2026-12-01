@@ -35,7 +35,7 @@ class Customer {
 
   int currentMonthUsedDays; // 当月利用日数（デフォルト0）
 
-  List<int> regularDays; // 定期利用曜日: 1=月, 2=火, 3=水, 4=木, 5=金, 6=土
+  List<int> regularDays; // 定期利用曜日: 1=月, 2=火, 3=水, 4=木, 5=金, 6=土, 7=日
 
   List<String> transportLocations; // 送迎場所（最大3箇所）
 
@@ -305,7 +305,8 @@ class Customer {
 
   /// 定期利用曜日を文字列リストで返す（例: ['月', '水', '金']）
   List<String> get regularDayLabels {
-    const labels = {1: '月', 2: '火', 3: '水', 4: '木', 5: '金', 6: '土'};
+    // 2026-12-01: 日曜（7）も出す（取り込みで日曜を含む児童が入るため）
+    const labels = {1: '月', 2: '火', 3: '水', 4: '木', 5: '金', 6: '土', 7: '日'};
     return regularDays.map((d) => labels[d] ?? '').where((s) => s.isNotEmpty).toList();
   }
 
