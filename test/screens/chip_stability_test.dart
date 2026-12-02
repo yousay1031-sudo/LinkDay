@@ -170,8 +170,9 @@ void main() {
       await t.tap(editButton);
       await t.pumpAndSettle();
     }
-    final days = find.byWidgetPredicate(
-        (w) => w is SelectChip && !['男児', '女児'].contains(w.label));
+    // 利用曜日の選択肢だけ（2026-12-02 に足した学年の選択肢は数えない）
+    final days = find.byWidgetPredicate((w) =>
+        w is SelectChip && ['月', '火', '水', '木', '金', '土', '日'].contains(w.label));
     await t.ensureVisible(days.first);
     await t.pumpAndSettle();
     await check(t, days, [1, 3], filterSel);
