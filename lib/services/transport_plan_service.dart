@@ -22,7 +22,8 @@ import 'settings_service.dart';
 /// 送迎計画サービス
 ///
 /// 保存先: Firestore `facilities/{facilityId}/transportRoutes/{date}_{pickup|dropoff}_{vehicleIndex}`
-/// （日 × お迎え/お送り × 車両 = 1 ドキュメント。停留所の並びはルートの中に持つ）。
+/// （日 × お迎え/お送り × 車両 × 便 = 1 ドキュメント。停留所の並びはルートの中に持つ）。
+/// 2026-12-02: 便を足した。1 便は今までと同じ名前、2 便からは末尾に `_t{便}`。
 /// - 日付ごとに購読し、端末内に持つ。読み取りは従来どおり同期（先に [ensureDate]）。
 ///   他の端末の変更は購読で届き、[ChangeNotifier] で画面へ知らせる。
 /// - 保存はルート 1 件をまとめて書く（同じルートへの書き込みは後勝ち）。担当者が必要。
@@ -119,10 +120,15 @@ class TransportPlanService extends ChangeNotifier {
 
   // ── 基本 CRUD ────────────────────────────────────────────────
 
-  static String docIdOf(String dateKey, int vehicleIndex, TransportType type) {
+  static String docIdOf(String dateKey, int vehicleIndex, TransportType type,
+      {int trip = 1}) {
     final typeStr = type == TransportType.pickup ? 'pickup' : 'dropoff';
-    return '${dateKey}_${typeStr}_$vehicleIndex';
+    final base = '${dateKey}_${typeStr}_$vehicleIndex';
+    return trip <= 1 ? base : '${base}_t$trip';
   }
+
+  static String _idOf(TransportVehicleRoute r) =>
+      docIdOf(r.dateKey, r.vehicleIndex, r.transportType, trip: r.trip);
 
   /// 指定日の全ルートを取得（読み込み済みの日だけ。必要なら先に [ensureDate]）
   List<TransportVehicleRoute> getRoutesByDate(String dateKey) {
@@ -132,6 +138,8 @@ class TransportPlanService extends ChangeNotifier {
       ..sort((a, b) {
         final typeComp = a.transportType.index.compareTo(b.transportType.index);
         if (typeComp != 0) return typeComp;
+        final tripComp = a.trip.compareTo(b.trip);
+        if (tripComp != 0) return tripComp;
         return a.vehicleIndex.compareTo(b.vehicleIndex);
       });
   }
@@ -153,7 +161,7 @@ class TransportPlanService extends ChangeNotifier {
   /// [stamp] を省略すると担当者を求める。選ばれなければ、画面が持っている
   /// ルートを保存先の内容に戻して [StaffNotSelectedException] を投げる。
   Future<void> saveRoute(TransportVehicleRoute route, {AuditStamp? stamp}) async {
-    final id = docIdOf(route.dateKey, route.vehicleIndex, route.transportType);
+    final id = _idOf(route);
     AuditStamp s;
     try {
       s = stamp ?? await StaffSession.instance.requireStamp();
@@ -199,11 +207,99 @@ class TransportPlanService extends ChangeNotifier {
     _cache[id] = route;
   }
 
+  /// 何件かのルートを一度に書き、[remove] のルートを消す（便の間の移動・便の作り直し。
+  /// 担当者が必要。選ばれなければ、画面が持っているルートを保存先の内容に戻す）
+  Future<void> saveRoutes(List<TransportVehicleRoute> routes,
+      {List<TransportVehicleRoute> remove = const [], AuditStamp? stamp}) async {
+    AuditStamp s;
+    try {
+      s = stamp ?? await StaffSession.instance.requireStamp();
+    } on StaffNotSelectedException {
+      for (final r in routes) {
+        _restoreFromBase(_idOf(r), r);
+      }
+      notifyListeners();
+      rethrow;
+    }
+    final batch = FacilityContext.instance.db.batch();
+    final keep = {for (final r in routes) _idOf(r)};
+    for (final r in remove) {
+      final id = _idOf(r);
+      if (keep.contains(id)) continue;
+      _cache.remove(id);
+      _base.remove(id);
+      batch.delete(_col.doc(id));
+    }
+    for (final r in routes) {
+      final id = _idOf(r);
+      final data = r.toFirestoreData();
+      final isNew = !_base.containsKey(id);
+      _cache[id] = r;
+      _base[id] = data;
+      _echoes.add(id, data);
+      batch.set(_col.doc(id), {...data, ...(isNew ? s.toCreateFields() : s.toFields())},
+          SetOptions(merge: true));
+    }
+    notifyListeners();
+    DataErrors.send(batch.commit(), what: '送迎計画');
+    debugPrint('[TransportPlanService] saved ${routes.length} / removed ${remove.length} by $s');
+  }
+
+  /// その日・その区分の便の番号（小さい順。ルートが無ければ空）
+  List<int> tripsOf(String dateKey, TransportType type) => {
+        for (final r in getRoutesByDate(dateKey))
+          if (r.transportType == type) r.trip
+      }.toList()
+        ..sort();
+
+  /// 便を足す（いちばん大きい便の次の番号で、車ごとに空のルートを作る。担当者が必要）
+  Future<int> addTrip(String dateKey, TransportType type) async {
+    final trips = tripsOf(dateKey, type);
+    final next = trips.isEmpty ? 1 : trips.last + 1;
+    final settings = SettingsService.instance.getSettings();
+    await saveRoutes([
+      for (var i = 0; i < settings.vehicleCount; i++)
+        TransportVehicleRoute(
+          vehicleName: i < settings.vehicleNames.length
+              ? settings.vehicleNames[i]
+              : '車両${i + 1}',
+          vehicleIndex: i,
+          transportType: type,
+          dateKey: dateKey,
+          trip: next,
+          capacity: i < settings.vehicleCapacities.length
+              ? settings.vehicleCapacities[i]
+              : 5,
+        ),
+    ]);
+    return next;
+  }
+
+  /// 停留所を別の便・車へ移す（移した先の最後に足す。担当者が必要）
+  Future<void> moveStop(
+      TransportVehicleRoute from, int stopIndex, TransportVehicleRoute to) async {
+    if (identical(from, to) || stopIndex < 0 || stopIndex >= from.stops.length) return;
+    final stop = from.stops.removeAt(stopIndex);
+    to.stops.add(stop);
+    for (final r in [from, to]) {
+      for (var i = 0; i < r.stops.length; i++) {
+        r.stops[i].orderIndex = i;
+      }
+      // 並びが変わったので、最適化の結果は使わない
+      r
+        ..optimizedAt = null
+        ..totalDistanceMeters = null
+        ..totalDurationSeconds = null
+        ..googleMapsUrl = null;
+    }
+    await saveRoutes([from, to]);
+  }
+
   /// ルートを削除
   Future<void> deleteRoute(
-      String dateKey, int vehicleIndex, TransportType type) async {
+      String dateKey, int vehicleIndex, TransportType type, {int trip = 1}) async {
     await StaffSession.instance.requireStamp();
-    final id = docIdOf(dateKey, vehicleIndex, type);
+    final id = docIdOf(dateKey, vehicleIndex, type, trip: trip);
     _cache.remove(id);
     _base.remove(id);
     notifyListeners();

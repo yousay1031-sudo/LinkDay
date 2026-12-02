@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 
 import '../models/transport_load.dart';
 import '../models/transport_plan.dart';
+import '../utils/clock_time.dart';
 import 'pickup_plan.dart';
 import 'settings_service.dart';
 
@@ -27,12 +28,14 @@ class TransportPdfService {
     Set<String> noPickupIds = const {},
     Set<String> pickupChangedIds = const {},
     bool includeDropoff = true,
+    Map<String, String?> pickupTimes = const {},
   }) async {
     final bytes = await buildPdf(dateKey, routes,
         includeDropoff: includeDropoff,
         absentIds: absentIds,
         noPickupIds: noPickupIds,
         pickupChangedIds: pickupChangedIds,
+        pickupTimes: pickupTimes,
         regular: await PdfGoogleFonts.notoSansJPRegular(),
         bold: await PdfGoogleFonts.notoSansJPBold());
     await Printing.layoutPdf(
@@ -46,7 +49,9 @@ class TransportPdfService {
   /// [absentIds] の児童（その日お休み）は、車の乗る人数・定員超過の計算に入れない。
   /// お迎え（2026-12-01）: 停留所はルートを作ったときのお迎え先（呼び名と住所）を出す。
   /// [noPickupIds]（あとで「お迎えなし」にした）は人数に入れず印を付け、
-  /// [pickupChangedIds]（あとでお迎え先を変えた）は印と、上に注意を出す
+  /// [pickupChangedIds]（あとでお迎え先を変えた）は印と、上に注意を出す。
+  /// 便（2026-12-02）: お迎えは便ごとに分けて出し、停留所にお迎えの時刻を出す
+  /// （[pickupTimes]: 児童 ID → その日の予定の時刻。無ければルートを作ったときの写し）
   static Future<Uint8List> buildPdf(
     String dateKey,
     List<TransportVehicleRoute> routes, {
@@ -54,6 +59,7 @@ class TransportPdfService {
     Set<String> noPickupIds = const {},
     Set<String> pickupChangedIds = const {},
     bool includeDropoff = true,
+    Map<String, String?> pickupTimes = const {},
     required pw.Font regular,
     required pw.Font bold,
   }) async {
@@ -147,12 +153,20 @@ class TransportPdfService {
           if (pickups.isNotEmpty) {
             widgets.add(_sectionHeader('【お迎え】', boldStyle));
             widgets.add(pw.SizedBox(height: 4));
-            for (final route in pickups) {
-              widgets.addAll(_buildRouteBlock(route, absentIds, baseStyle,
-                  boldStyle, headerStyle,
-                  noPickupIds: noPickupIds,
-                  pickupChangedIds: pickupChangedIds));
-              widgets.add(pw.SizedBox(height: 10));
+            final trips = {for (final r in pickups) r.trip}.toList()..sort();
+            for (final trip in trips) {
+              final inTrip = [for (final r in pickups) if (r.trip == trip) r];
+              widgets.add(pw.Text(
+                  tripTitle(trip, inTrip, pickupTimes), style: boldStyle));
+              widgets.add(pw.SizedBox(height: 3));
+              for (final route in inTrip) {
+                widgets.addAll(_buildRouteBlock(route, absentIds, baseStyle,
+                    boldStyle, headerStyle,
+                    noPickupIds: noPickupIds,
+                    pickupChangedIds: pickupChangedIds,
+                    pickupTimes: pickupTimes));
+                widgets.add(pw.SizedBox(height: 10));
+              }
             }
           }
 
@@ -188,6 +202,21 @@ class TransportPdfService {
             t == TransportType.pickup ? '【お迎え】' : '【お送り】'
       ];
 
+  /// 停留所のお迎えの時刻（その日の予定の時刻。無ければルートを作ったときの写し）
+  static String? stopTime(TransportStop s, Map<String, String?> pickupTimes) =>
+      pickupTimes[s.customerId] ?? s.pickupTime;
+
+  /// 便の見出し（「1便　14:40〜15:00」。時刻が無ければ「1便」）
+  static String tripTitle(int trip, List<TransportVehicleRoute> routes,
+      Map<String, String?> pickupTimes) {
+    final range = ClockTime.range([
+      for (final r in routes)
+        for (final s in r.stops)
+          if (ClockTime.toMinutes(stopTime(s, pickupTimes)) case final m?) m
+    ]);
+    return range == null ? '$trip便' : '$trip便　$range';
+  }
+
   static pw.Widget _sectionHeader(String title, pw.TextStyle style) {
     return pw.Container(
       color: PdfColors.blueGrey200,
@@ -204,6 +233,7 @@ class TransportPdfService {
     pw.TextStyle headerStyle, {
     Set<String> noPickupIds = const {},
     Set<String> pickupChangedIds = const {},
+    Map<String, String?> pickupTimes = const {},
   }) {
     final widgets = <pw.Widget>[];
     final load =
@@ -217,7 +247,11 @@ class TransportPdfService {
         padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         child: pw.Row(
           children: [
-            pw.Text(route.vehicleName, style: boldStyle),
+            pw.Text(
+                isPickupRoute
+                    ? '${route.tripLabel}　${route.vehicleName}'
+                    : route.vehicleName,
+                style: boldStyle),
             pw.SizedBox(width: 16),
             pw.Text(
               '${load.riding}名 / ${load.capacity}名',
@@ -263,6 +297,7 @@ class TransportPdfService {
         _cell('#', headerStyle),
         _cell('利用者', headerStyle),
         _cell('住所', headerStyle),
+        if (isPickupRoute) _cell('お迎えの時刻', headerStyle),
         _cell('予定時刻', headerStyle),
         _cell('前停留所から', headerStyle),
       ],
@@ -279,6 +314,7 @@ class TransportPdfService {
         _cell('出発', boldStyle),
         _cell(facilityName, boldStyle),
         _cell(settings.facilityAddress, baseStyle),
+        if (isPickupRoute) _cell('—', baseStyle),
         _cell(departureTime, baseStyle),
         _cell('—', baseStyle),
       ],
@@ -309,6 +345,8 @@ class TransportPdfService {
                       ? PickupPlan.stopPlaceText(stop)
                       : stop.address,
               baseStyle),
+          if (isPickupRoute)
+            _cell(stopTime(stop, pickupTimes) ?? '時刻未設定', boldStyle),
           _cell(stop.scheduledTime ?? '—', baseStyle),
           _cell(
             stop.distanceFromPrevMeters != null
@@ -328,6 +366,7 @@ class TransportPdfService {
         _cell('帰着', boldStyle),
         _cell(facilityName, boldStyle),
         _cell(settings.facilityAddress, baseStyle),
+        if (isPickupRoute) _cell('—', baseStyle),
         _cell(arrivalTime ?? '—', baseStyle),
         _cell('—', baseStyle),
       ],
@@ -335,13 +374,22 @@ class TransportPdfService {
 
     widgets.add(pw.Table(
       border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
-      columnWidths: const {
-        0: pw.FixedColumnWidth(30),
-        1: pw.FlexColumnWidth(1.5),
-        2: pw.FlexColumnWidth(3),
-        3: pw.FixedColumnWidth(55),
-        4: pw.FlexColumnWidth(1.5),
-      },
+      columnWidths: isPickupRoute
+          ? const {
+              0: pw.FixedColumnWidth(30),
+              1: pw.FlexColumnWidth(1.5),
+              2: pw.FlexColumnWidth(3),
+              3: pw.FixedColumnWidth(55),
+              4: pw.FixedColumnWidth(55),
+              5: pw.FlexColumnWidth(1.5),
+            }
+          : const {
+              0: pw.FixedColumnWidth(30),
+              1: pw.FlexColumnWidth(1.5),
+              2: pw.FlexColumnWidth(3),
+              3: pw.FixedColumnWidth(55),
+              4: pw.FlexColumnWidth(1.5),
+            },
       children: rows,
     ));
 

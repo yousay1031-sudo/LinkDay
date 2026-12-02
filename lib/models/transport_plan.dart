@@ -41,6 +41,10 @@ class TransportStop {
   /// お迎え先の呼び名の写し（ルートを作ったときの呼び名。無ければ null）
   String? locationLabel;
 
+  /// お迎えの時刻の写し（"14:40"。ルートを作ったときの値。2026-12-02 追加。無ければ null）。
+  /// 画面と PDF はその日の予定の時刻（いまの値）を出し、無ければこれを使う
+  String? pickupTime;
+
   TransportStop({
     required this.customerId,
     required this.customerName,
@@ -54,6 +58,7 @@ class TransportStop {
     this.note,
     this.locationIndex,
     this.locationLabel,
+    this.pickupTime,
   });
 
   /// 所要時間の表示ラベル
@@ -85,6 +90,7 @@ class TransportStop {
         'note': note,
         'locationIndex': locationIndex,
         'locationLabel': locationLabel,
+        'pickupTime': pickupTime,
       };
 
   factory TransportStop.fromFirestore(Map d) => TransportStop(
@@ -103,6 +109,7 @@ class TransportStop {
         locationIndex:
             d['locationIndex'] is num ? (d['locationIndex'] as num).toInt() : null,
         locationLabel: readString(d['locationLabel']),
+        pickupTime: readString(d['pickupTime']),
       );
 }
 
@@ -114,6 +121,10 @@ class TransportVehicleRoute {
   String vehicleName; // "車両A"
 
   int vehicleIndex; // 0始まり
+
+  /// 便の番号（1 便、2 便…。2026-12-02 追加）。項目の無い今までのルートは 1 便として読む。
+  /// 1 便の保存先は今までと同じ名前（{date}_{type}_{車両番号}）、2 便からは末尾に _t{便}
+  int trip;
 
   TransportType transportType;
 
@@ -139,6 +150,7 @@ class TransportVehicleRoute {
     required this.vehicleIndex,
     required this.transportType,
     required this.dateKey,
+    this.trip = 1,
     List<TransportStop>? stops,
     this.capacity = 5,
     this.googleMapsUrl,
@@ -176,8 +188,12 @@ class TransportVehicleRoute {
   String get typeLabel =>
       transportType == TransportType.pickup ? 'お迎え' : 'お送り';
 
+  /// 「1便」
+  String get tripLabel => '$trip便';
+
   // ── Firestore ─────────────────────────────────────────────────
   // facilities/{facilityId}/transportRoutes/{date}_{pickup|dropoff}_{vehicleIndex}
+  // （2 便からは {date}_{pickup|dropoff}_{vehicleIndex}_t{trip}）
 
   /// 業務データの項目（記録欄・作成日時を除く）
   Map<String, dynamic> toFirestoreData() => {
@@ -185,6 +201,7 @@ class TransportVehicleRoute {
         'date': dateKey,
         'transportType': transportType.name,
         'vehicleIndex': vehicleIndex,
+        'trip': trip,
         'vehicleName': vehicleName,
         'capacity': capacity,
         'stops': [for (final s in stops) s.toFirestoreData()],
@@ -200,6 +217,8 @@ class TransportVehicleRoute {
         id: readString(d['routeId']),
         vehicleName: readString(d['vehicleName']) ?? '',
         vehicleIndex: readInt(d['vehicleIndex'], 0),
+        // 項目の無い今までのルート（2026-12-02 より前）は 1 便
+        trip: readInt(d['trip'], 1) < 1 ? 1 : readInt(d['trip'], 1),
         transportType: d['transportType'] == TransportType.dropoff.name
             ? TransportType.dropoff
             : TransportType.pickup,

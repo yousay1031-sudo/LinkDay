@@ -19,6 +19,7 @@ import '../services/transport_plan_service.dart';
 import '../services/weekly_schedule_service.dart';
 import '../theme/app_motion.dart';
 import '../theme/app_theme.dart';
+import '../utils/clock_time.dart';
 import '../utils/load_sequencer.dart';
 import '../widgets/motion/app_buttons.dart';
 import '../widgets/motion/empty_state.dart';
@@ -661,7 +662,11 @@ class _TransportScreenState extends State<TransportScreen>
           absentIds: _absentIds(),
           noPickupIds: _noPickupIds(),
           pickupChangedIds: stale,
-          includeDropoff: _dropoff);
+          includeDropoff: _dropoff,
+          pickupTimes: {
+            for (final r in _pickupRoutes)
+              for (final s in r.stops) s.customerId: _stopTimeOf(s)
+          });
     } catch (e) {
       _showSnack('PDF エラー: $e', isError: true);
     }
@@ -674,7 +679,8 @@ class _TransportScreenState extends State<TransportScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('ルートを削除'),
-        content: Text('${route.vehicleName}（${route.typeLabel}）を削除しますか？'),
+        content: Text('${route.vehicleName}（${route.typeLabel}'
+            '${route.transportType == TransportType.pickup ? '・${route.tripLabel}' : ''}）を削除しますか？'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -694,6 +700,7 @@ class _TransportScreenState extends State<TransportScreen>
           route.dateKey,
           route.vehicleIndex,
           route.transportType,
+          trip: route.trip,
         );
       } on StaffNotSelectedException {
         return; // 担当者の選択を閉じた → 削除しない
@@ -724,6 +731,78 @@ class _TransportScreenState extends State<TransportScreen>
     }
     await _loadRoutes();
   }
+
+  // ── 便・車の間の移動（2026-12-02）─────────────────────────────
+
+  /// 停留所を別の便・車へ移す（移した先の最後に足す。並びはあとで並べ替える）
+  Future<void> _moveStop(TransportVehicleRoute route, int stopIndex) async {
+    final stop = route.stops[stopIndex];
+    final all = route.transportType == TransportType.pickup
+        ? _pickupRoutes
+        : _dropoffRoutes;
+    final targets = [for (final r in all) if (!identical(r, route)) r];
+    if (targets.isEmpty) {
+      _showSnack('移せる便・車がありません（「便を足す」で便を足せます）', isError: true);
+      return;
+    }
+    final isPickup = route.transportType == TransportType.pickup;
+    final to = await showDialog<TransportVehicleRoute>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        key: const Key('transportMoveDialog'),
+        title: Text('${stop.customerName}さんを移す先'),
+        children: [
+          for (final r in targets)
+            SimpleDialogOption(
+              key: ValueKey('transportMoveTo_${r.trip}_${r.vehicleIndex}'),
+              onPressed: () => Navigator.of(ctx).pop(r),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${isPickup ? '${r.tripLabel}　' : ''}${r.vehicleName}'
+                    '（${_loadOf(r).countLabel}'
+                    '${isPickup && _routeTimeRange(r) != null ? '・${_routeTimeRange(r)}' : ''}）',
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (to == null || !mounted) return;
+    try {
+      await TransportPlanService.instance.moveStop(route, stopIndex, to);
+    } on StaffNotSelectedException {
+      return; // 担当者の選択を閉じた → 移さない（保存先の内容に戻る）
+    }
+    await _loadRoutes();
+    _showSnack('${stop.customerName}さんを'
+        '${isPickup ? '${to.tripLabel}の' : ''}${to.vehicleName}に移しました');
+  }
+
+  /// 便を足す（車ごとに空のルートを作る）
+  Future<void> _addTrip(TransportType type) async {
+    int next;
+    try {
+      next = await TransportPlanService.instance.addTrip(_dateKey, type);
+    } on StaffNotSelectedException {
+      return;
+    }
+    await _loadRoutes();
+    _showSnack('$next便を足しました。児童は停留所の「移す」で入れられます');
+  }
+
+  /// その車のお迎えの時刻の範囲（「14:40〜15:00」。時刻の無い児童だけなら null）
+  String? _routeTimeRange(TransportVehicleRoute r) => ClockTime.range([
+        for (final s in r.stops)
+          if (ClockTime.toMinutes(_stopTimeOf(s)) case final m?) m
+      ]);
+
+  /// 停留所のお迎えの時刻（その日の予定の時刻。無ければルートを作ったときの写し）
+  String? _stopTimeOf(TransportStop s) =>
+      _pickupTimeOf(s.customerId).time ?? s.pickupTime;
 
   // ── 停留所削除 ──────────────────────────────────────────────
 
@@ -1142,11 +1221,34 @@ class _TransportScreenState extends State<TransportScreen>
             child: StaggerScope(
               child: Column(
                 children: [
-                  for (var i = 0; i < routes.length; i++)
+                  for (var i = 0; i < routes.length; i++) ...[
+                    // お迎えは便ごとに車を並べる（便の見出し: 時刻の範囲と人数）
+                    if (type == TransportType.pickup &&
+                        (i == 0 || routes[i - 1].trip != routes[i].trip))
+                      _buildTripHeader(routes, routes[i].trip),
                     StaggeredItem(
                       index: i,
                       total: routes.length,
                       child: _buildRouteCard(routes[i]),
+                    ),
+                  ],
+                  if (type == TransportType.pickup)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: AppOutlinedButton.icon(
+                          key: const Key('transportAddTrip'),
+                          onPressed: _isLoading ? null : () => _addTrip(type),
+                          icon: const Icon(Icons.add, size: 16),
+                          label: Text('${routes.last.trip + 1}便を足す'),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 4),
+                          ),
+                        ),
+                      ),
                     ),
                 ],
               ),
@@ -1154,6 +1256,50 @@ class _TransportScreenState extends State<TransportScreen>
           ),
         const SliverToBoxAdapter(child: SizedBox(height: 80)),
       ],
+    );
+  }
+
+  /// 便の見出し（「1便　14:40〜15:00　6名」）
+  Widget _buildTripHeader(List<TransportVehicleRoute> routes, int trip) {
+    final inTrip = [for (final r in routes) if (r.trip == trip) r];
+    final range = ClockTime.range([
+      for (final r in inTrip)
+        for (final s in r.stops)
+          if (ClockTime.toMinutes(_stopTimeOf(s)) case final m?) m
+    ]);
+    final absent = _absentIds();
+    final noPickup = _noPickupIds();
+    final riding = inTrip.fold(
+        0,
+        (n, r) =>
+            n + RouteLoad.of(r, absentIds: absent, noPickupIds: noPickup).riding);
+    return Container(
+      key: ValueKey('transportTrip_$trip'),
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 16, 12, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.secondary.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('$trip便',
+              style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.secondaryDark)),
+          Text(range ?? '時刻未設定',
+              key: ValueKey('transportTripRange_$trip'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          Text('$riding名',
+              key: ValueKey('transportTripCount_$trip'),
+              style: const TextStyle(fontSize: 13)),
+        ],
+      ),
     );
   }
 
@@ -1563,6 +1709,7 @@ class _TransportScreenState extends State<TransportScreen>
                       padding: const EdgeInsets.only(right: 2),
                       child: Text(
                         route.vehicleName,
+                        key: ValueKey('${route.id}_title'),
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -1570,7 +1717,20 @@ class _TransportScreenState extends State<TransportScreen>
                         ),
                       ),
                     ),
+                    if (route.transportType == TransportType.pickup)
+                      KeyedSubtree(
+                        key: ValueKey('${route.id}_trip'),
+                        child: _buildBadge(route.tripLabel, AppColors.secondaryDark),
+                      ),
                     _buildCapacityBadge(route, load),
+                    // その便の時刻の範囲（例: 14:40〜15:00）
+                    if (route.transportType == TransportType.pickup &&
+                        _routeTimeRange(route) != null)
+                      KeyedSubtree(
+                        key: ValueKey('${route.id}_timeRange'),
+                        child: _buildBadge(
+                            _routeTimeRange(route)!, AppColors.primary),
+                      ),
                     // 定員を超えているときは「満員」ではなく、超えた人数を強い色で出す
                     // お休みの児童がルートに残っていれば、その人数（乗る人数には入れない）
                     if (load.absent > 0)
@@ -1936,6 +2096,15 @@ class _TransportScreenState extends State<TransportScreen>
               style: const TextStyle(
                   fontSize: 11, color: AppColors.onSurfaceVariant),
             ),
+          // 別の便・車へ移す（押せる範囲 48）
+          IconButton(
+            key: ValueKey('${route.id}_stop_${index}_move'),
+            icon: const Icon(Icons.swap_vert, size: 18, color: AppColors.primary),
+            onPressed: () => _moveStop(route, index),
+            tooltip: '別の便・車へ移す',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          ),
         ],
       ),
       // お迎え先（呼び名と住所）。お迎えのルートでは、ここを押して選び直す（押せる範囲 48）

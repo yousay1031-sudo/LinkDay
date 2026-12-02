@@ -182,11 +182,13 @@ class NextDayTransport {
       String customerId, Iterable<TransportVehicleRoute> routes,
       {bool includeDropoff = true}) {
     String? pick, drop;
+    // お迎えに 2 便からのルートがあれば、便も出す（「車両A・2便」）
+    final trips = routes.any((r) => r.transportType == TransportType.pickup && r.trip > 1);
     for (final r in routes) {
       if (!includeDropoff && r.transportType == TransportType.dropoff) continue;
       if (!r.stops.any((s) => s.customerId == customerId)) continue;
       if (r.transportType == TransportType.pickup) {
-        pick ??= r.vehicleName;
+        pick ??= trips ? '${r.vehicleName}・${r.tripLabel}' : r.vehicleName;
       } else {
         drop ??= r.vehicleName;
       }
