@@ -809,6 +809,12 @@ class _TransportScreenState extends State<TransportScreen>
         '${isPickup ? '${to.tripLabel}の' : ''}${to.vehicleName}に移しました');
   }
 
+  /// 時刻と順番の食い違い（お迎えのルートだけ）。道のりの所要時間は地図のキーがある端末だけ使う
+  RouteTiming? _timingOf(TransportVehicleRoute r) => PickupPlan.timing(r,
+      timeOf: _stopTimeOf,
+      maxWaitMinutes: SettingsService.instance.getSettings().maxWaitMinutes,
+      useTravel: (_jsApiKey ?? '').isNotEmpty);
+
   /// 「2便・のべ 3台」（1 便だけなら「2台」）
   String _tripSummary(List<TransportVehicleRoute> routes) {
     final used = [for (final r in routes) if (r.stops.isNotEmpty) r];
@@ -1717,6 +1723,20 @@ class _TransportScreenState extends State<TransportScreen>
                     fontWeight: FontWeight.w600),
               ),
             ),
+          // 時刻と順番の食い違いの説明（狭い幅でも切れないよう、印とは別の行で）
+          if (_timingOf(route) != null)
+            Padding(
+              key: ValueKey('${route.id}_timingNote'),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Text(
+                _timingOf(route)!
+                    .note(SettingsService.instance.getSettings().maxWaitMinutes),
+                style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.error,
+                    fontWeight: FontWeight.w600),
+              ),
+            ),
           if (route.stops.isNotEmpty) _buildStopsList(route),
           _buildRouteCardFooter(route),
         ],
@@ -1801,6 +1821,10 @@ class _TransportScreenState extends State<TransportScreen>
                           key: ValueKey('${route.id}_over'))
                     else if (load.full)
                       _buildBadge('満員', AppColors.error),
+                    // 時刻と停留所の順番が食い違う・待ち時間が長い（自動では並べ替えない）
+                    if (_timingOf(route) != null)
+                      _buildStrongBadge(_timingOf(route)!.badge,
+                          key: ValueKey('${route.id}_timing')),
                     // ルートを作ったあとでお迎え先が変わった（自動では組み直さない）
                     if (_staleOf(route).isNotEmpty)
                       _buildStrongBadge('お迎え先が変わりました',
