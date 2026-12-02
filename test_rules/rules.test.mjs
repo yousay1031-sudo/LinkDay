@@ -1086,3 +1086,49 @@ describe('お迎え先の項目（2026-12-01。ルールは変えていない）
       audited({ dropoffEnabled: true }), { merge: true }));
   });
 });
+
+describe('お迎えの時刻と便（2026-12-02。ルールは変えていない）', () => {
+  const DAY = '2026-12-02';
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `facilities/${FAC}/customers/t1`), {
+        name: '架空 t1', nameKana: 'カクウ', isActive: true, transportLocations: [],
+        updatedByStaffId: 's1', updatedByStaffName: '職員',
+      });
+      await setDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_t1`), {
+        date: DAY, weekKey: '2026-W49', customerId: 't1', customerName: '架空 t1',
+        status: 'planned', note: null, updatedByStaffId: null, updatedByStaffName: '自動',
+      });
+    });
+  });
+
+  test('職員は担当者の記録を付けて、学校・学年・お迎えの時刻・2 便のルート・便の設定を書ける', async () => {
+    const db = memberA();
+    await assertSucceeds(updateDoc(doc(db, `facilities/${FAC}/customers/t1`),
+      audited({ school: '架空の学校', grade: '中2' })));
+    await assertSucceeds(updateDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_t1`),
+      audited({ pickupTime: '14:40', pickupTimeSource: 'manual' })));
+    await assertSucceeds(setDoc(doc(db, `facilities/${FAC}/transportRoutes/${DAY}_pickup_0_t2`), audited({
+      date: DAY, transportType: 'pickup', vehicleIndex: 0, trip: 2,
+      stops: [{ customerId: 't1', address: '架空の家', pickupTime: '14:40' }],
+    })));
+    await assertSucceeds(setDoc(doc(db, `facilities/${FAC}/settings/app`), audited({
+      tripWindowMinutes: 20, maxWaitMinutes: 15, vehicleTurnaroundMinutes: 40, maxTripsPerVehicle: 2,
+    }), { merge: true }));
+    // 担当者の記録が無い書き込みは今までどおり拒否
+    await assertFails(updateDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_t1`),
+      { pickupTime: '15:00' }));
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/transportRoutes/${DAY}_pickup_1_t2`),
+      { date: DAY, transportType: 'pickup', vehicleIndex: 1, trip: 2, stops: [] }));
+  });
+
+  test('ほかの事業所のアカウントは、時刻・便を読めない・書けない', async () => {
+    const db = memberB();
+    await assertFails(getDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_t1`)));
+    await assertFails(updateDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_t1`),
+      audited({ pickupTime: '14:40' })));
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/transportRoutes/${DAY}_pickup_0_t2`),
+      audited({ date: DAY, transportType: 'pickup', vehicleIndex: 0, trip: 2, stops: [] })));
+  });
+});
