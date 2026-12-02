@@ -11,6 +11,7 @@ import '../data/staff_session.dart';
 import '../models/customer.dart';
 import '../models/pickup_choice.dart';
 import '../models/weekly_schedule.dart';
+import '../utils/clock_time.dart';
 import '../utils/week_util.dart';
 
 /// 週間利用計画サービス
@@ -183,7 +184,9 @@ class WeeklyScheduleService extends ChangeNotifier {
         ..transportLocationIndex = e.transportLocationIndex
         ..noPickup = e.noPickup
         ..note = e.note
-        ..lineClaim = e.lineClaim;
+        ..lineClaim = e.lineClaim
+        ..pickupTime = e.pickupTime
+        ..pickupTimeSource = e.pickupTimeSource;
     } else {
       slot.entries.add(e);
       slot.entries.sort((a, b) => a.customerName.compareTo(b.customerName));
@@ -649,6 +652,84 @@ class WeeklyScheduleService extends ChangeNotifier {
     await saveSchedule(schedule, stamp: stamp);
   }
 
+  // ── お迎えの時刻（2026-12-02）──────────────────────────────────
+
+  /// 前の週の同じ曜日の時刻を、何週までさかのぼって引き継ぐか
+  static const int pickupTimeHistoryWeeks = 5;
+
+  /// その日の予定（読み込み済みの週だけ）
+  ScheduleEntry? _entryOn(DateTime date, String customerId) {
+    final w = _weeks[WeekUtil.weekKeyFromDate(date)];
+    return w?.slotForDate(date)?.findEntry(customerId);
+  }
+
+  /// その日のお迎えの時刻: この予定で入れた値 → 前の週の同じ曜日の値（5 週まで）→ 未設定。
+  /// 前の週を見るときは先に [ensurePickupHistory] を待つ（35 日前まで読み込む）。
+  /// 「お迎えなし」かどうかは見ない（画面で出さない）。
+  PickupTimeInfo pickupTimeFor(String customerId, ScheduleEntry? entry, DateTime date) {
+    if (entry != null) {
+      if (entry.pickupTimeSource == PickupTimeSource.cleared) return PickupTimeInfo.unset;
+      final t = entry.pickupTime;
+      if (t != null) return PickupTimeInfo(t, PickupTimeOrigin.entry);
+    }
+    final day = DateTime(date.year, date.month, date.day);
+    for (var k = 1; k <= pickupTimeHistoryWeeks; k++) {
+      final e = _entryOn(DateTime(day.year, day.month, day.day - 7 * k), customerId);
+      final t = e?.pickupTime;
+      if (t != null) {
+        return PickupTimeInfo(t, PickupTimeOrigin.previousWeek, weeksBack: k);
+      }
+    }
+    return PickupTimeInfo.unset;
+  }
+
+  /// その日のお迎えの時刻を入れる（担当者が必要）。[time] が null なら消す（未設定にする）。
+  /// 消したときは前の週の値も引き継がない。
+  Future<void> setPickupTime(DateTime date, String customerId, String? time) =>
+      setPickupTimes(date, {customerId: time}, source: PickupTimeSource.manual);
+
+  /// 何人分かのお迎えの時刻を一度に入れる（担当者が必要。予定の無い児童は飛ばす）。
+  /// [source] は [PickupTimeSource.manual] か [PickupTimeSource.group]
+  Future<void> setPickupTimes(DateTime date, Map<String, String?> times,
+      {required String source}) async {
+    final weekKey = WeekUtil.weekKeyFromDate(date);
+    final schedule = await _editable(weekKey);
+    if (schedule == null) return;
+    final slot = schedule.slotForDate(date);
+    if (slot == null) return;
+    if (!times.keys.any((id) => slot.findEntry(id) != null)) return;
+    final stamp = await StaffSession.instance.requireStamp();
+    for (final MapEntry(key: id, value: raw) in times.entries) {
+      final e = slot.findEntry(id);
+      if (e == null) continue;
+      final t = ClockTime.normalize(raw);
+      e
+        ..pickupTime = t
+        ..pickupTimeSource = t == null ? PickupTimeSource.cleared : source;
+    }
+    await saveSchedule(schedule, stamp: stamp);
+  }
+
+  /// 同じ学校・同じ学年の児童（その日に予定があり、お休み・お迎えなしでない）。
+  /// [targets] はまとめて入れる児童、[byHand] は手で入れてあるので変えない児童（名前の順）
+  GroupTimeTargets groupTimeTargets(DateTime date, Customer base,
+      {required Customer? Function(String id) customerOf}) {
+    final school = (base.school ?? '').trim();
+    final grade = base.grade;
+    if (school.isEmpty || grade == null) return const GroupTimeTargets([], []);
+    final targets = <Customer>[], byHand = <Customer>[];
+    for (final e in getAllEntriesForDate(date)) {
+      if (e.customerId == base.id || e.status == ScheduleStatus.cancelled) continue;
+      final c = customerOf(e.customerId);
+      if (c == null || !c.isActive) continue;
+      if ((c.school ?? '').trim() != school || c.grade != grade) continue;
+      if (pickupFor(c, e, date).isNone) continue;
+      (e.pickupTimeByHand ? byHand : targets).add(c);
+    }
+    int byKana(Customer a, Customer b) => a.nameKana.compareTo(b.nameKana);
+    return GroupTimeTargets(targets..sort(byKana), byHand..sort(byKana));
+  }
+
   // ── 利用日数集計 ─────────────────────────────────────────────
 
   /// 指定顧客の月間利用予定日数を集計（cancelled 除く。読み込み済みの週だけ）
@@ -852,6 +933,8 @@ class WeeklyScheduleService extends ChangeNotifier {
               'transportLocationIndex': e.transportLocationIndex,
               'noPickup': e.noPickup,
               'note': e.note,
+              'pickupTime': e.pickupTime,
+              'pickupTimeSource': e.pickupTimeSource,
             },
       };
 
@@ -875,6 +958,9 @@ class WeeklyScheduleService extends ChangeNotifier {
         // その日は「お迎えなし」（項目の無い古い予定は false）
         'noPickup': d['noPickup'] == true,
         'note': readString(d['note']),
+        // お迎えの時刻（項目の無い古い予定は未設定）
+        'pickupTime': ClockTime.normalize(readString(d['pickupTime'])),
+        'pickupTimeSource': readString(d['pickupTimeSource']),
         // LINE の応募の印（読むだけ。_docsOf には入れないので、アプリからは書かない）
         'lineClaim': LineClaimMark.read(d['lineClaim'])?.toFields(),
       };
@@ -892,6 +978,8 @@ class WeeklyScheduleService extends ChangeNotifier {
         noPickup: f['noPickup'] == true,
         note: f['note'] as String?,
         lineClaim: LineClaimMark.read(f['lineClaim']),
+        pickupTime: f['pickupTime'] as String?,
+        pickupTimeSource: f['pickupTimeSource'] as String?,
       );
 
   static Map<String, dynamic> _markerData(WeeklySchedule w) => {
@@ -1005,4 +1093,17 @@ class _WeekState {
     await markerSub?.cancel();
     if (!_ready.isCompleted) _ready.complete();
   }
+}
+
+/// 同じ学校・同じ学年の児童（お迎えの時刻をまとめて入れる対象）
+class GroupTimeTargets {
+  /// まとめて入れる児童
+  final List<Customer> targets;
+
+  /// 手で入れてあるので変えない児童
+  final List<Customer> byHand;
+
+  const GroupTimeTargets(this.targets, this.byHand);
+
+  bool get isEmpty => targets.isEmpty && byHand.isEmpty;
 }

@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/customer.dart';
 import '../models/pickup_choice.dart';
 import '../services/pickup_plan.dart';
+import '../widgets/pickup_time_dialog.dart';
 import '../widgets/pickup_choice_dialog.dart';
 import '../verify/verify_config.dart';
 import '../verify/verify_faults.dart';
@@ -246,6 +247,44 @@ class _TransportScreenState extends State<TransportScreen>
     setState(() {});
     _showSnack('${c.name}さんのお迎え先を「${c.pickupPlaceText(picked)}」にしました。'
         'ルートは自動では組み直しません');
+  }
+
+  // ── その日のお迎えの時刻（2026-12-02）─────────────────────────────
+
+  /// その日のお迎えの時刻（予定で入れた値、前の週の同じ曜日、未設定の順）
+  PickupTimeInfo _pickupTimeOf(String customerId) => WeeklyScheduleService.instance
+      .pickupTimeFor(customerId, _entryOf(customerId), _selectedDate);
+
+  /// 停留所の行から、その日のお迎えの時刻を入れる（ルートは自動では組み直さない）
+  Future<void> _choosePickupTime(TransportStop stop) async {
+    final c = CustomerService.instance.getCustomerById(stop.customerId);
+    if (c == null) return;
+    final e = _entryOf(c.id);
+    if (e == null) {
+      _showSnack('この日の予定が無いため、お迎えの時刻を入れられません（週間利用計画で予定を作ってください）',
+          isError: true);
+      return;
+    }
+    final d = _selectedDate;
+    final w = WeeklyScheduleService.instance;
+    final group =
+        w.groupTimeTargets(d, c, customerOf: CustomerService.instance.getCustomerById);
+    final r = await showPickupTimeDialog(context,
+        customer: c,
+        dateLabel: '${d.month}月${d.day}日',
+        current: _pickupTimeOf(c.id),
+        group: group);
+    if (r == null || !mounted) return;
+    String? msg;
+    try {
+      msg = await applyPickupTimeResult(
+          date: d, customer: c, result: r, group: group);
+    } on StaffNotSelectedException {
+      return; // 担当者の選択を閉じた → 変えない
+    }
+    if (!mounted) return;
+    setState(() {});
+    if (msg != null) _showSnack(msg);
   }
 
   /// 他の端末（またはこの端末の別の画面）で送迎計画が変わった: 開き直さずに反映する
@@ -857,7 +896,11 @@ class _TransportScreenState extends State<TransportScreen>
               _loadAll();
             },
           ),
-          PressableScale(
+          // 狭い幅では日付の枠を少し小さくして、横にはみ出さない
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: PressableScale(
             child: GestureDetector(
               key: const Key('transportPickDate'),
               onTap: _pickDate,
@@ -897,6 +940,8 @@ class _TransportScreenState extends State<TransportScreen>
                   ),
                 ),
               ),
+            ),
+          ),
             ),
           ),
           IconButton(
@@ -1895,27 +1940,33 @@ class _TransportScreenState extends State<TransportScreen>
       ),
       // お迎え先（呼び名と住所）。お迎えのルートでは、ここを押して選び直す（押せる範囲 48）
       subtitle: isPickup
-          ? Semantics(
-              container: true,
-              button: true,
-              label: '${stop.customerName}さんのお迎え先を変える。いまは'
-                  '${PickupPlan.stopPlaceText(stop)}',
-              excludeSemantics: true,
-              child: InkWell(
-                key: ValueKey('${route.id}_stop_${index}_pickup'),
-                onTap: () => _choosePickup(stop),
-                borderRadius: BorderRadius.circular(6),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: Row(children: [
-                    const Icon(Icons.edit_location_alt_outlined,
-                        size: 16, color: AppColors.primary),
-                    const SizedBox(width: 4),
-                    Expanded(child: _stopPlaceText(stop, route, index)),
-                  ]),
+          ? Row(children: [
+              Expanded(
+                child: Semantics(
+                  container: true,
+                  button: true,
+                  label: '${stop.customerName}さんのお迎え先を変える。いまは'
+                      '${PickupPlan.stopPlaceText(stop)}',
+                  excludeSemantics: true,
+                  child: InkWell(
+                    key: ValueKey('${route.id}_stop_${index}_pickup'),
+                    onTap: () => _choosePickup(stop),
+                    borderRadius: BorderRadius.circular(6),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Row(children: [
+                        const Icon(Icons.edit_location_alt_outlined,
+                            size: 16, color: AppColors.primary),
+                        const SizedBox(width: 4),
+                        Expanded(child: _stopPlaceText(stop, route, index)),
+                      ]),
+                    ),
+                  ),
                 ),
               ),
-            )
+              const SizedBox(width: 4),
+              _stopTimeButton(stop, route, index),
+            ])
           : _stopPlaceText(stop, route, index),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1949,6 +2000,41 @@ class _TransportScreenState extends State<TransportScreen>
         ],
       ),
       dense: true,
+    );
+  }
+
+  /// 停留所のお迎えの時刻（押して直す。押せる範囲 48。未設定は赤で「時刻」）
+  Widget _stopTimeButton(
+      TransportStop stop, TransportVehicleRoute route, int index) {
+    final t = _pickupTimeOf(stop.customerId);
+    return Semantics(
+      container: true,
+      button: true,
+      label: '${stop.customerName}さんのお迎えの時刻を変える。いまは${t.label}',
+      excludeSemantics: true,
+      child: InkWell(
+        key: ValueKey('${route.id}_stop_${index}_time'),
+        onTap: () => _choosePickupTime(stop),
+        borderRadius: BorderRadius.circular(6),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 64),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.alarm,
+                size: 16,
+                color: t.time == null ? AppColors.error : AppColors.primary),
+            const SizedBox(width: 2),
+            Text(
+              t.time ?? '時刻',
+              key: ValueKey('${route.id}_stop_${index}_timeText'),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: t.time == null ? AppColors.error : AppColors.onSurface,
+              ),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 

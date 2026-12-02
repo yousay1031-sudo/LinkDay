@@ -20,6 +20,7 @@ import '../services/weekly_schedule_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/name_search.dart';
 import '../utils/week_util.dart';
+import '../widgets/pickup_time_dialog.dart';
 import '../widgets/pickup_choice_dialog.dart';
 import 'attendance_screen.dart';
 
@@ -48,7 +49,8 @@ class NextDayBookingScreen extends StatefulWidget {
   /// 1 件の高さ（顧客管理と同じ詰め方。1 列: 横並び、複数列: 縦並び）
   /// カードの高さ。お迎え先の行と車の行（狭いときは 2 行）が入る高さ。
   /// 1 列ではお迎え先のボタン（押せる範囲 48）を 2 段目に置く
-  static double cardExtent(int cols) => cols == 1 ? 132 : 162;
+  /// 複数列では名前の行の右にお迎えの時刻のボタン（押せる範囲 48）を置く（2026-12-02）
+  static double cardExtent(int cols) => cols == 1 ? 132 : 172;
 
   @override
   State<NextDayBookingScreen> createState() => _NextDayBookingScreenState();
@@ -352,6 +354,25 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
         customer: c, current: current, dateLabel: _dateLabel(_date!));
     if (picked == null || picked == current || !mounted) return;
     await _guard('pickup_${c.id}', () => _w.setPickup(_date!, c.id, picked));
+  }
+
+  // ── その日のお迎えの時刻（2026-12-02）──────────────────────────
+
+  Future<void> _choosePickupTime(Customer c, ScheduleEntry e) async {
+    if (!_editable) return;
+    final date = _date!;
+    final current = _w.pickupTimeFor(c.id, e, date);
+    final group = _w.groupTimeTargets(date, c,
+        customerOf: CustomerService.instance.getCustomerById);
+    final r = await showPickupTimeDialog(context,
+        customer: c, dateLabel: _dateLabel(date), current: current, group: group);
+    if (r == null || !mounted) return;
+    String? msg;
+    await _guard('time_pickup_${c.id}', () async {
+      msg = await applyPickupTimeResult(
+          date: date, customer: c, result: r, group: group);
+    });
+    if (msg != null && mounted) _snack(msg!);
   }
 
   // ── 児童を追加 ─────────────────────────────────────────────
@@ -796,6 +817,10 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
             routesExist: routes.isNotEmpty,
             pickup: pickup,
             onPickup: c == null ? null : () => _choosePickup(c, pickup),
+            pickupTime: c == null
+                ? PickupTimeInfo.unset
+                : _w.pickupTimeFor(c.id, e, d),
+            onPickupTime: c == null ? null : () => _choosePickupTime(c, e),
             onUse: c == null ? null : () => _setUse(c, true),
             onAbsent: c == null ? null : () => _setUse(c, false),
             onTime: () => _editTime(c, e),
@@ -827,6 +852,8 @@ class _EntryCard extends StatelessWidget {
     required this.onUse,
     required this.onAbsent,
     required this.onTime,
+    required this.pickupTime,
+    required this.onPickupTime,
   });
 
   final ScheduleEntry entry;
@@ -852,6 +879,12 @@ class _EntryCard extends StatelessWidget {
   final VoidCallback? onUse;
   final VoidCallback? onAbsent;
   final VoidCallback onTime;
+
+  /// その日のお迎えの時刻（この予定で入れた値、前の週の同じ曜日、未設定の順）
+  final PickupTimeInfo pickupTime;
+
+  /// お迎えの時刻を入れる（明日以降の日だけ）
+  final VoidCallback? onPickupTime;
 
   @override
   Widget build(BuildContext context) {
@@ -930,6 +963,32 @@ class _EntryCard extends StatelessWidget {
             Icons.place_outlined, 'お迎え', canPick ? onPickup : null, compact),
       ),
     );
+    // お迎えの時刻（「お迎えなし」の児童には出さない）。押して直す（押せる範囲 48）
+    final canTime = editable && !absent && !busy && onPickupTime != null;
+    final pt = pickupTime;
+    final Widget? pickupTimeButton = pickup.isNone
+        ? null
+        : Semantics(
+            container: true,
+            label: '${e.customerName}さんのお迎えの時刻を変える。いまは${pt.label}',
+            button: true,
+            excludeSemantics: true,
+            enabled: canTime,
+            child: SizedBox(
+              height: 48,
+              child: OutlinedButton.icon(
+                key: Key('nextDayPickupTime_${e.customerId}'),
+                onPressed: canTime ? onPickupTime : null,
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  foregroundColor: pt.time == null ? AppColors.error : null,
+                ),
+                icon: const Icon(Icons.alarm, size: 16),
+                label: _oneLine(pt.time ?? '時刻'),
+              ),
+            ),
+          );
     // 送迎計画についての知らせ（お休みなのにルートにいる・LINE の応募で入ったがルートにいない）
     final routeNote = warnRoute
         ? '送迎計画に入っています（送迎計画で外してください）'
@@ -1095,6 +1154,10 @@ class _EntryCard extends StatelessWidget {
                   Row(children: [
                     Expanded(child: tail),
                     const SizedBox(width: 8),
+                    if (pickupTimeButton != null) ...[
+                      SizedBox(width: 84, child: pickupTimeButton),
+                      const SizedBox(width: 6),
+                    ],
                     SizedBox(width: 92, child: pickupButtonOf(false)),
                   ]),
                 ],
@@ -1102,7 +1165,15 @@ class _EntryCard extends StatelessWidget {
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  head,
+                  // 複数列: 名前の行の右にお迎えの時刻（1 列は 2 段目のボタンの並びに置く）
+                  if (pickupTimeButton != null)
+                    Row(children: [
+                      Expanded(child: head),
+                      const SizedBox(width: 6),
+                      SizedBox(width: 84, child: pickupTimeButton),
+                    ])
+                  else
+                    head,
                   tail,
                   const Spacer(),
                   buttons,

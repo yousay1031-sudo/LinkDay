@@ -89,6 +89,13 @@ class ScheduleEntry {
   /// LINE の空き枠の応募で入った印（無ければ null。表示だけに使い、アプリからは書かない）
   LineClaimMark? lineClaim;
 
+  /// その日のお迎えの時刻（"14:40" の形。2026-12-02 追加。この予定で入れていなければ null）。
+  /// 入れていなければ、前の週の同じ曜日の値を使う（WeeklyScheduleService.pickupTimeFor）
+  String? pickupTime;
+
+  /// [pickupTime] の入れ方（[PickupTimeSource]。入れていなければ null）
+  String? pickupTimeSource;
+
   ScheduleEntry({
     required this.customerId,
     required this.customerName,
@@ -99,7 +106,14 @@ class ScheduleEntry {
     this.noPickup = false,
     this.note,
     this.lineClaim,
+    this.pickupTime,
+    this.pickupTimeSource,
   });
+
+  /// この予定で、職員が手で時刻を入れた（または消した）。同じ学校・学年へのまとめての入力で上書きしない
+  bool get pickupTimeByHand =>
+      pickupTimeSource == PickupTimeSource.manual ||
+      pickupTimeSource == PickupTimeSource.cleared;
 
   /// 職員がこの予定で選んだお迎え先（選んでいなければ null。前回・ふだんから決める）
   PickupChoice? get explicitPickup {
@@ -149,8 +163,58 @@ class ScheduleEntry {
       noPickup: noPickup ?? (clearTransport ? false : this.noPickup),
       note: clearNote ? null : (note ?? this.note),
       lineClaim: lineClaim,
+      pickupTime: pickupTime,
+      pickupTimeSource: pickupTimeSource,
     );
   }
+}
+
+/// お迎えの時刻の入れ方（保存の値）
+class PickupTimeSource {
+  PickupTimeSource._();
+
+  /// 職員がその児童に手で入れた
+  static const String manual = 'manual';
+
+  /// 同じ学校・同じ学年の児童にまとめて入れた
+  static const String group = 'group';
+
+  /// 職員が手で消した（前の週の値を引き継がず、未設定にする）
+  static const String cleared = 'cleared';
+
+  // 次の作業（学校の下校時刻と「何時間授業か」から入れる）では 'school' を足す予定
+}
+
+/// その日のお迎えの時刻の決まり方
+enum PickupTimeOrigin {
+  /// この予定で入れた
+  entry,
+
+  /// 前の週の同じ曜日から引き継いだ（5 週までさかのぼる）
+  previousWeek,
+
+  /// 未設定
+  none,
+}
+
+/// その日のお迎えの時刻（[time] は "14:40" の形。未設定は null）
+class PickupTimeInfo {
+  final String? time;
+  final PickupTimeOrigin origin;
+
+  /// 引き継いだときは、何週前の値か（1〜5）
+  final int weeksBack;
+
+  const PickupTimeInfo(this.time, this.origin, {this.weeksBack = 0});
+
+  static const PickupTimeInfo unset = PickupTimeInfo(null, PickupTimeOrigin.none);
+
+  /// 「14:40」「14:40（前の週から）」「未設定」
+  String get label => time == null
+      ? '未設定'
+      : origin == PickupTimeOrigin.previousWeek
+          ? '$time（${weeksBack <= 1 ? '前の週' : '$weeksBack週前'}から）'
+          : time!;
 }
 
 // ── DailySlot ────────────────────────────────────────────────
