@@ -636,6 +636,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 16),
                   _buildDropoffSection(),
                   const SizedBox(height: 16),
+                  _buildPickupTripsSection(),
+                  const SizedBox(height: 16),
                   // ステップ3: 業務日誌「その日の内容」の選択肢（その場で保存する）
                   const _SectionCard(
                     title: '業務日誌の内容の選択肢',
@@ -986,6 +988,136 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!saved || !mounted) return; // 担当者の選択を閉じた → 保存しない（表示は保存先のまま）
     _showSnack(enabled ? '帰りのお送りを「行う」にしました' : '帰りのお送りを「行わない」にしました',
         AppColors.success);
+  }
+
+  // ── セクション: お迎えの便（2026-12-02）──────────────────────
+
+  /// お迎えの便の数字。押した時点で保存する（担当者が必要）。他の端末の変更も表示に反映する
+  Widget _buildPickupTripsSection() {
+    return _SectionCard(
+      title: 'お迎えの便',
+      icon: Icons.departure_board_outlined,
+      child: ListenableBuilder(
+        listenable: SettingsService.instance,
+        builder: (context, _) {
+          final s = SettingsService.instance.getSettings();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '自動グループ分けで、お迎えの時刻から便を分けるときに使う数字です。'
+                '現場に合わせて調整してください。',
+                style:
+                    TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+              _tripNumberRow(
+                id: 'tripWindow',
+                title: '同じ便にまとめる時刻の幅',
+                help: 'いちばん早い児童の時刻から、この幅に収まる児童を同じ便にまとめます',
+                value: s.tripWindowMinutes,
+                unit: '分',
+                range: AppSettings.tripWindowRange,
+                save: (v) => SettingsService.instance
+                    .updatePickupTrips(tripWindowMinutes: v),
+              ),
+              _tripNumberRow(
+                id: 'maxWait',
+                title: '着いてから待たせてよい時間',
+                help: '1 台の最初の児童から最後の児童までの時刻の差がこれを超えると、車に印を出します',
+                value: s.maxWaitMinutes,
+                unit: '分',
+                range: AppSettings.maxWaitRange,
+                save: (v) =>
+                    SettingsService.instance.updatePickupTrips(maxWaitMinutes: v),
+              ),
+              _tripNumberRow(
+                id: 'turnaround',
+                title: '車が戻ってから次に出られるまでの時間',
+                help: '前の便のいちばん早い時刻からこの時間がたつと、その車を次の便に使えます',
+                value: s.vehicleTurnaroundMinutes,
+                unit: '分',
+                range: AppSettings.turnaroundRange,
+                save: (v) => SettingsService.instance
+                    .updatePickupTrips(vehicleTurnaroundMinutes: v),
+              ),
+              _tripNumberRow(
+                id: 'maxTrips',
+                title: '車 1 台あたりの便の上限',
+                help: 'この数を超えて同じ車を出しません。乗りきれない児童は「乗れていない児童」に出ます',
+                value: s.maxTripsPerVehicle,
+                unit: '便',
+                range: AppSettings.maxTripsRange,
+                save: (v) => SettingsService.instance
+                    .updatePickupTrips(maxTripsPerVehicle: v),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _tripNumberRow({
+    required String id,
+    required String title,
+    required String help,
+    required int value,
+    required String unit,
+    required ({int min, int max, int step}) range,
+    required Future<void> Function(int) save,
+  }) {
+    Future<void> change(int v) async {
+      final ok = await _saveWithStaff(() => save(v));
+      if (!ok || !mounted) return;
+      _showSnack('$title を $v$unit にしました', AppColors.success);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          Text(help,
+              key: Key('settingsTripHelp_$id'),
+              style: const TextStyle(
+                  fontSize: 12, color: AppColors.onSurfaceVariant)),
+          Row(children: [
+            IconButton(
+              key: Key('settingsTripMinus_$id'),
+              icon: const Icon(Icons.remove_circle_outline),
+              tooltip: '${range.step}$unit 減らす',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: value - range.step >= range.min
+                  ? () => change(value - range.step)
+                  : null,
+            ),
+            Text('$value $unit',
+                key: Key('settingsTripValue_$id'),
+                style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.primary)),
+            IconButton(
+              key: Key('settingsTripPlus_$id'),
+              icon: const Icon(Icons.add_circle_outline),
+              tooltip: '${range.step}$unit 増やす',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: value + range.step <= range.max
+                  ? () => change(value + range.step)
+                  : null,
+            ),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text('（${range.min}〜${range.max}$unit）',
+                  style: const TextStyle(
+                      fontSize: 11, color: AppColors.onSurfaceVariant)),
+            ),
+          ]),
+        ],
+      ),
+    );
   }
 
   // ── セクション: LINE応募の受付時間（Day 14）──────────────────

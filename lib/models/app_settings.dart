@@ -81,6 +81,39 @@ class AppSettings {
   /// 職員ごとの暗証番号は staff/{id} の pinHash / pinSalt。Firestore のみ）
   bool staffPinEnabled;
 
+  // ── お迎えの便（2026-12-02 追加。項目の無い設定は既定値）─────────────
+  // 現場の感覚がまだ固まっていないので、数字はすべて設定で調整できる。
+
+  /// 同じ便にまとめる時刻の幅（分）。いちばん早い児童の時刻から、この幅に収まる児童を 1 つの便の候補にする
+  int tripWindowMinutes;
+
+  /// 着いてから待たせてよい時間（分）。1 台の最初の児童の時刻から最後の児童の時刻までが、これを超えたら印を出す
+  int maxWaitMinutes;
+
+  /// 車が戻ってから次に出られるまでの時間（分）。前の便の候補のいちばん早い時刻から数える
+  int vehicleTurnaroundMinutes;
+
+  /// 車 1 台あたりの便の上限
+  int maxTripsPerVehicle;
+
+  static const int defaultTripWindowMinutes = 20;
+  static const int defaultMaxWaitMinutes = 15;
+  static const int defaultVehicleTurnaroundMinutes = 40;
+  static const int defaultMaxTripsPerVehicle = 2;
+
+  /// 設定できる範囲（最小・最大・1 回で変える量）
+  static const ({int min, int max, int step}) tripWindowRange = (min: 5, max: 90, step: 5);
+  static const ({int min, int max, int step}) maxWaitRange = (min: 0, max: 90, step: 5);
+  static const ({int min, int max, int step}) turnaroundRange = (min: 10, max: 180, step: 5);
+  static const ({int min, int max, int step}) maxTripsRange = (min: 1, max: 5, step: 1);
+
+  static int clampTo(int? v, ({int min, int max, int step}) r, int def) {
+    if (v == null) return def;
+    if (v < r.min) return r.min;
+    if (v > r.max) return r.max;
+    return v;
+  }
+
   AppSettings({
     this.facilityName = 'ココスタディ',
     this.facilityAddress = '北海道帯広市西5条南21丁目8 2階',
@@ -102,7 +135,18 @@ class AppSettings {
     this.staffPinEnabled = false,
     List<String>? journalActivityOptions,
     this.dropoffEnabled = false,
-  })  : journalActivityOptions = journalActivityOptions == null
+    int? tripWindowMinutes,
+    int? maxWaitMinutes,
+    int? vehicleTurnaroundMinutes,
+    int? maxTripsPerVehicle,
+  })  : tripWindowMinutes =
+            clampTo(tripWindowMinutes, tripWindowRange, defaultTripWindowMinutes),
+        maxWaitMinutes = clampTo(maxWaitMinutes, maxWaitRange, defaultMaxWaitMinutes),
+        vehicleTurnaroundMinutes = clampTo(
+            vehicleTurnaroundMinutes, turnaroundRange, defaultVehicleTurnaroundMinutes),
+        maxTripsPerVehicle =
+            clampTo(maxTripsPerVehicle, maxTripsRange, defaultMaxTripsPerVehicle),
+        journalActivityOptions = journalActivityOptions == null
             ? List<String>.from(defaultJournalActivityOptions)
             : normalizeJournalActivityOptions(journalActivityOptions),
         slotTtlHours = clampSlotTtlHours(slotTtlHours),
@@ -147,6 +191,10 @@ class AppSettings {
       staffPinEnabled: staffPinEnabled,
       journalActivityOptions: journalActivityOptions,
       dropoffEnabled: dropoffEnabled,
+      tripWindowMinutes: tripWindowMinutes,
+      maxWaitMinutes: maxWaitMinutes,
+      vehicleTurnaroundMinutes: vehicleTurnaroundMinutes,
+      maxTripsPerVehicle: maxTripsPerVehicle,
     );
   }
 
@@ -287,6 +335,10 @@ class AppSettings {
         'staffPinEnabled': staffPinEnabled,
         'journalActivityOptions': List<String>.from(journalActivityOptions),
         'dropoffEnabled': dropoffEnabled,
+        'tripWindowMinutes': tripWindowMinutes,
+        'maxWaitMinutes': maxWaitMinutes,
+        'vehicleTurnaroundMinutes': vehicleTurnaroundMinutes,
+        'maxTripsPerVehicle': maxTripsPerVehicle,
       };
 
   factory AppSettings.fromFirestore(Map<String, dynamic> d) {
@@ -318,6 +370,13 @@ class AppSettings {
           : null,
       // 項目の無い設定（2026-12-01 より前）は「行わない」
       dropoffEnabled: d['dropoffEnabled'] == true,
+      // 項目の無い設定（2026-12-02 より前）は既定値
+      tripWindowMinutes: _intOrNull(d['tripWindowMinutes']),
+      maxWaitMinutes: _intOrNull(d['maxWaitMinutes']),
+      vehicleTurnaroundMinutes: _intOrNull(d['vehicleTurnaroundMinutes']),
+      maxTripsPerVehicle: _intOrNull(d['maxTripsPerVehicle']),
     );
   }
+
+  static int? _intOrNull(Object? v) => v is num ? v.toInt() : null;
 }

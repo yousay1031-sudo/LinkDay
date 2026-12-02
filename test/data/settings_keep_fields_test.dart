@@ -37,6 +37,11 @@ final Map<String, dynamic> _nonDefault = {
   'journalActivityOptions': ['架空の内容'],
   // 2026-12-01: 帰りのお送りも行う（既定は false）
   'dropoffEnabled': true,
+  // 2026-12-02: お迎えの便（既定は 20・15・40・2）
+  'tripWindowMinutes': 30,
+  'maxWaitMinutes': 10,
+  'vehicleTurnaroundMinutes': 60,
+  'maxTripsPerVehicle': 3,
 };
 
 void main() {
@@ -76,6 +81,14 @@ void main() {
     '空き枠通知': (
       {'vacancyReplyDeadline', 'vacancyMessageTemplate'},
       () => svc.updateVacancyNotice(deadline: '12:00', template: '別の文面'),
+    ),
+    'お迎えの便': (
+      {'tripWindowMinutes', 'maxWaitMinutes', 'vehicleTurnaroundMinutes', 'maxTripsPerVehicle'},
+      () => svc.updatePickupTrips(
+          tripWindowMinutes: 25,
+          maxWaitMinutes: 20,
+          vehicleTurnaroundMinutes: 45,
+          maxTripsPerVehicle: 2),
     ),
     '業務日誌の選択肢': (
       {'journalActivityOptions'},
