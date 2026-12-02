@@ -10,7 +10,7 @@ import 'customer_import_service.dart';
 /// 顧客テンプレート生成 / エクスポート
 ///
 /// 生成物は linkday_customer_sample.xlsx と同じ構造:
-///   - 「顧客マスタ」シート: 20 列ヘッダー（16 列 + お迎え先の 4 列）+ データ
+///   - 「顧客マスタ」シート: 22 列ヘッダー（16 列 + お迎え先の 4 列 + 学校・学年）+ データ
 ///   - 「📋 使い方」シート: 項目説明
 class CustomerExportService {
   CustomerExportService._();
@@ -52,6 +52,8 @@ class CustomerExportService {
     ['備考', 'アレルギー・配慮事項など', 'アレルギー：そば'],
     ['送迎場所1〜3の呼び名', 'お迎え先の呼び名（空でもよい）', '自宅 / 五中 / 母職場'],
     ['ふだんのお迎え先', '1・2・3（送迎場所の番号）、呼び名、または「お迎えなし」。空は未設定（送迎場所1）', '1'],
+    ['学校', '学校名（空でもよい。同じ学校・学年の児童にお迎えの時刻をまとめて入れるときに使う）', '第五中学校'],
+    ['学年', '小1〜小6・中1〜中3・高1〜高3・その他（空でもよい）', '中2'],
     [null, null, null],
     ['【テストデータの特徴】', null, null],
     ['・ふりがな', '山田/田中などはカナ、鈴木/伊藤/中村などはひらがな（自動変換テスト用）', null],
@@ -78,7 +80,7 @@ class CustomerExportService {
   Uint8List exportCustomersCsv(List<Customer> customers) =>
       _buildCsv(customers.map(customerToRow).toList());
 
-  /// Customer → 20 列（16 列 + お迎え先の 4 列）
+  /// Customer → 22 列（16 列 + お迎え先の 4 列 + 学校・学年の 2 列）
   static List<Object?> customerToRow(Customer c) {
     final usual = c.usualPickup;
     String? loc(int i) => i < c.transportLocations.length ? c.transportLocations[i] : null;
@@ -108,6 +110,8 @@ class CustomerExportService {
           : usual.isNone
               ? 'お迎えなし'
               : '${usual.index! + 1}',
+      c.school,
+      c.grade,
     ];
   }
 

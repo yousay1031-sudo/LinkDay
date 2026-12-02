@@ -69,6 +69,10 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
   late final TextEditingController _guardianPhoneCtrl;
   late final TextEditingController _recipientCertNumberCtrl;
   late final TextEditingController _notesCtrl;
+
+  /// 学校（登録済みの学校名から選ぶか、新しく打つ）・学年（2026-12-02）
+  late final TextEditingController _schoolCtrl;
+  String? _grade;
   late final TextEditingController _transport1Ctrl;
   late final TextEditingController _transport2Ctrl;
   late final TextEditingController _transport3Ctrl;
@@ -111,6 +115,8 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     _recipientCertNumberCtrl =
         TextEditingController(text: c?.recipientCertNumber ?? '');
     _notesCtrl = TextEditingController(text: c?.notes ?? '');
+    _schoolCtrl = TextEditingController(text: c?.school ?? '');
+    _grade = c?.grade;
     _transport1Ctrl = TextEditingController(
         text: c != null && c.transportLocations.isNotEmpty
             ? c.transportLocations[0]
@@ -166,6 +172,7 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     _guardianPhoneCtrl.dispose();
     _recipientCertNumberCtrl.dispose();
     _notesCtrl.dispose();
+    _schoolCtrl.dispose();
     _transport1Ctrl.dispose();
     _transport2Ctrl.dispose();
     _transport3Ctrl.dispose();
@@ -535,6 +542,8 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
           transportLocationLabels: locLabels,
           usualPickupIndex: usualIndex,
           usualNoPickup: usualNone,
+          school: _schoolOrNull,
+          grade: _grade,
         );
         await CustomerService.instance.updateCustomer(updated);
       } else {
@@ -570,6 +579,8 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
           transportLocationLabels: locLabels,
           usualPickupIndex: usualIndex,
           usualNoPickup: usualNone,
+          school: _schoolOrNull,
+          grade: _grade,
         );
         await CustomerService.instance.addCustomer(customer);
       }
@@ -671,6 +682,7 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
             child: Column(
               children: [
                 _buildSection('基本情報', _buildBasicInfo()),
+                _buildSection('学校・学年', _buildSchoolInfo()),
                 _buildSection('保護者情報', _buildGuardianInfo()),
                 _buildSection('受給者証', _buildCertInfo()),
                 _buildSection('定期利用', _buildRegularInfo()),
@@ -849,6 +861,93 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
             FilteringTextInputFormatter.allow(RegExp(r'[\d\-\(\)\+]')),
           ],
           textInputAction: TextInputAction.next,
+        ),
+      ],
+    );
+  }
+
+  // ── セクション: 学校・学年（2026-12-02）─────────────────────────────
+
+  String? get _schoolOrNull {
+    final s = _schoolCtrl.text.trim();
+    return s.isEmpty ? null : s;
+  }
+
+  /// 登録済みの学校名（在籍中の児童のもの。五十音の順）
+  List<String> _registeredSchools() {
+    final set = <String>{
+      for (final c in CustomerService.instance.getAllCustomers())
+        if ((c.school ?? '').trim().isNotEmpty) c.school!.trim(),
+    };
+    return set.toList()..sort();
+  }
+
+  Future<void> _pickSchool() async {
+    final schools = _registeredSchools();
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('登録済みの学校から選ぶ'),
+        children: [
+          if (schools.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(24, 8, 24, 16),
+              child: Text('まだ登録された学校がありません。学校名を打って入れてください。'),
+            ),
+          for (final s in schools)
+            SimpleDialogOption(
+              key: ValueKey('schoolOption_$s'),
+              onPressed: () => Navigator.of(ctx).pop(s),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Align(alignment: Alignment.centerLeft, child: Text(s)),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _schoolCtrl.text = picked);
+  }
+
+  Widget _buildSchoolInfo() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextFormField(
+          key: const Key('customerSchoolField'),
+          controller: _schoolCtrl,
+          decoration: InputDecoration(
+            labelText: '学校',
+            hintText: '登録済みの学校から選ぶか、新しく打つ',
+            suffixIcon: IconButton(
+              key: const Key('customerSchoolPick'),
+              icon: const Icon(Icons.list_alt),
+              tooltip: '登録済みの学校から選ぶ',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              onPressed: _pickSchool,
+            ),
+          ),
+          textInputAction: TextInputAction.next,
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          '学年',
+          style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final g in Customer.kGrades)
+              SelectChip(
+                key: ValueKey('customerGrade_$g'),
+                label: g,
+                selected: _grade == g,
+                onSelected: (sel) => setState(() => _grade = sel ? g : null),
+              ),
+          ],
         ),
       ],
     );

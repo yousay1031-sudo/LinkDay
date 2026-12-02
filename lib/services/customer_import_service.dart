@@ -35,6 +35,9 @@ import 'customer_service.dart';
 // 19  送迎場所3の呼び名 → transportLocationLabels[2]
 // 20  ふだんのお迎え先  → usualPickupIndex / usualNoPickup
 //                        （1・2・3、送迎場所1〜3、呼び名、お迎えなし。空は未設定）
+// ── 2026-12-02 追加（20 列の後ろ。無いファイルも今までどおり取り込める）──
+// 21  学校            → school
+// 22  学年            → grade（小1〜小6・中1〜中3・高1〜高3・その他）
 // ════════════════════════════════════════════════════════════════
 
 /// 正本ヘッダー（16列・順序固定）
@@ -65,10 +68,14 @@ const List<String> kCustomerImportPickupHeaders = [
   'ふだんのお迎え先',
 ];
 
-/// 書き出し・テンプレートの列（16 列 + お迎え先の 4 列）
+/// 学校・学年の列（20 列の後ろに足した 2 列。無いファイルも取り込める）
+const List<String> kCustomerImportSchoolHeaders = ['学校', '学年'];
+
+/// 書き出し・テンプレートの列（16 列 + お迎え先の 4 列 + 学校・学年の 2 列）
 const List<String> kCustomerImportAllHeaders = [
   ...kCustomerImportHeaders,
   ...kCustomerImportPickupHeaders,
+  ...kCustomerImportSchoolHeaders,
 ];
 
 /// Excel 側のシート名（これのみ解釈する）
@@ -127,6 +134,9 @@ class ParsedCustomerRow {
   /// 無いファイルで上書きするときは、登録済みの呼び名とふだんのお迎え先を残す。
   final bool hasPickupColumns;
 
+  /// ファイルに学校・学年の列がある。無いファイルで上書きするときは、登録済みの学校・学年を残す
+  final bool hasSchoolColumns;
+
   /// 解析結果（必須エラー時は null）
   final Customer? customer;
 
@@ -147,6 +157,7 @@ class ParsedCustomerRow {
     required this.warnings,
     this.duplicate,
     this.hasPickupColumns = false,
+    this.hasSchoolColumns = false,
   });
 
   bool get isValid => customer != null && errors.isEmpty;
@@ -170,6 +181,7 @@ class ParsedCustomerRow {
         warnings: warnings,
         duplicate: d,
         hasPickupColumns: hasPickupColumns,
+        hasSchoolColumns: hasSchoolColumns,
       );
 }
 
@@ -370,6 +382,8 @@ class CustomerImportService {
                 transportLocationLabels: pickup.labels,
                 usualPickupIndex: pickup.usualIndex,
                 usualNoPickup: pickup.usualNone,
+                school: row.hasSchoolColumns ? c.school : dup.existing.school,
+                grade: row.hasSchoolColumns ? c.grade : dup.existing.grade,
               );
               await CustomerService.instance.updateCustomer(merged);
               overwritten++;
@@ -559,6 +573,8 @@ class CustomerImportService {
       17: ['送迎場所2の呼び名', '送迎場所２の呼び名'],
       18: ['送迎場所3の呼び名', '送迎場所３の呼び名'],
       19: ['ふだんのお迎え先', 'お迎え先'],
+      20: ['学校', '学校名'],
+      21: ['学年'],
     };
 
     final normHeaders = headerRow.map(norm).toList();
@@ -607,6 +623,7 @@ class CustomerImportService {
       (i) => _displayStr(cell(i)),
     );
     final hasPickupColumns = [16, 17, 18, 19].any(colIndex.containsKey);
+    final hasSchoolColumns = [20, 21].any(colIndex.containsKey);
 
     // 1. 氏名（必須）
     final name = text(0);
@@ -725,6 +742,15 @@ class CustomerImportService {
     // 16. 備考
     final notes = text(15);
 
+    // 21-22. 学校・学年
+    final school = text(20);
+    final gradeRaw = text(21) ?? '';
+    final grade = Customer.normalizeGrade(gradeRaw);
+    if (gradeRaw.isNotEmpty && grade == null) {
+      warnings.add('学年「$gradeRaw」を解釈できないため、未設定にしました'
+          '（小1〜小6・中1〜中3・高1〜高3・その他）');
+    }
+
     final customer = Customer(
       name: name,
       nameKana: kana,
@@ -743,6 +769,8 @@ class CustomerImportService {
       transportLocationLabels: labels,
       usualPickupIndex: usualIndex,
       usualNoPickup: usualNone,
+      school: (school == null || school.isEmpty) ? null : school,
+      grade: grade,
     );
 
     return ParsedCustomerRow(
@@ -752,6 +780,7 @@ class CustomerImportService {
       errors: errors,
       warnings: warnings,
       hasPickupColumns: hasPickupColumns,
+      hasSchoolColumns: hasSchoolColumns,
     );
   }
 

@@ -82,6 +82,39 @@ class Customer {
   /// ふだんは「お迎えなし」（true のとき [usualPickupIndex] は使わない）
   bool usualNoPickup;
 
+  // ── 学校・学年（2026-12-02 追加）───────────────────────────────
+  // お迎えの時刻を、同じ学校・同じ学年の児童にまとめて入れるために使う。
+
+  /// 学校（文字。未設定は null）
+  String? school;
+
+  /// 学年（[kGrades] のどれか。未設定は null）
+  String? grade;
+
+  /// 学年の選択肢（小1〜小6、中1〜中3、高1〜高3、その他）
+  static const List<String> kGrades = [
+    '小1', '小2', '小3', '小4', '小5', '小6',
+    '中1', '中2', '中3',
+    '高1', '高2', '高3',
+    'その他',
+  ];
+
+  /// 学年の書き方を [kGrades] にそろえる（「小学1年」「中学校３年」「高校2年生」なども読む。
+  /// 読めなければ null）
+  static String? normalizeGrade(String? raw) {
+    if (raw == null) return null;
+    var s = raw.replaceAll(RegExp(r'[\s　]+'), '');
+    if (s.isEmpty) return null;
+    // 全角の数字を半角に
+    s = String.fromCharCodes(s.runes.map((r) => r >= 0xFF10 && r <= 0xFF19 ? r - 0xFEE0 : r));
+    if (kGrades.contains(s)) return s;
+    final m = RegExp(r'^(小|中|高)(?:学校|学|校)?([1-6])(?:年生?)?$').firstMatch(s);
+    if (m == null) return null;
+    final n = int.parse(m.group(2)!);
+    if (m.group(1) != '小' && n > 3) return null;
+    return '${m.group(1)}$n';
+  }
+
   Customer({
     String? id,
     required this.name,
@@ -111,6 +144,8 @@ class Customer {
     List<String?>? transportLocationLabels,
     this.usualPickupIndex,
     this.usualNoPickup = false,
+    this.school,
+    this.grade,
   })  : id = id ?? const Uuid().v4(),
         regularDays = regularDays ?? [],
         transportLocations = transportLocations ?? [],
@@ -337,6 +372,8 @@ class Customer {
     int? usualPickupIndex,
     bool? usualNoPickup,
     bool clearUsualPickup = false,
+    String? school,
+    String? grade,
   }) {
     return Customer(
       id: id,
@@ -375,6 +412,8 @@ class Customer {
           ? null
           : (usualPickupIndex ?? this.usualPickupIndex),
       usualNoPickup: usualNoPickup ?? this.usualNoPickup,
+      school: school ?? this.school,
+      grade: grade ?? this.grade,
     );
   }
 
@@ -390,6 +429,8 @@ class Customer {
   static const String fCurrentMonthUsedDays = 'currentMonthUsedDays';
   static const String fUsualPickupIndex = 'usualPickupIndex';
   static const String fUsualNoPickup = 'usualNoPickup';
+  static const String fSchool = 'school';
+  static const String fGrade = 'grade';
 
   /// 業務データの項目（記録欄・日時を除く）。差分の比較にも使う。
   Map<String, dynamic> toFirestoreData() => {
@@ -422,6 +463,8 @@ class Customer {
         fIsActive: isActive,
         fUsualPickupIndex: usualPickupIndex,
         fUsualNoPickup: usualNoPickup,
+        fSchool: school,
+        fGrade: grade,
       };
 
   factory Customer.fromFirestore(String id, Map<String, dynamic> d) {
@@ -470,6 +513,8 @@ class Customer {
           ? (d[fUsualPickupIndex] as num).toInt()
           : null,
       usualNoPickup: d[fUsualNoPickup] == true,
+      school: readString(d[fSchool]),
+      grade: normalizeGrade(readString(d[fGrade])),
     );
   }
 }
