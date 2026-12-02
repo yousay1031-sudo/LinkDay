@@ -195,7 +195,41 @@ class VerifySeed {
       transportLocationLabels: labels,
       usualPickupIndex: usual.$1,
       usualNoPickup: usual.$2,
+      school: schoolOf(n).$1,
+      grade: schoolOf(n).$2,
     );
+  }
+
+  /// 学校と学年（tool/verify/dummy_customers.mjs の schoolOf と同じ規則。学校名は架空）
+  static const List<String> schools = [
+    '検証第一小学校', '検証第二小学校', '第五中学校（検証用）', '検証高等学校',
+  ];
+  static (String, String) schoolOf(int n) {
+    final k = n % 8 == 0 ? 2 : n % 4;
+    final grade = k <= 1
+        ? '小${1 + n % 6}'
+        : k == 2
+            ? '中${1 + n % 3}'
+            : '高${1 + n % 3}';
+    return (schools[k], grade);
+  }
+
+  /// お迎えの時刻（tool/verify/dummy_schedule.mjs の pickupTimeOf と同じ規則）
+  static String? pickupTimeOf(int n, DateTime date) {
+    if (n % 13 == 0) return null;
+    String at(int h, int m) =>
+        '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}';
+    final m = (n % 4) * 5;
+    switch (date.weekday) {
+      case 6:
+        return at(10, (n % 3) * 5);
+      case 2:
+      case 3:
+        return at(14, 40 + m);
+      case 7:
+        return null;
+    }
+    return schoolOf(n).$1.contains('小学校') ? at(14, 40 + m) : at(16, m);
   }
 
   /// ふだんのお迎え先（tool/verify/dummy_customers.mjs の usualPickupOf と同じ規則）。
@@ -229,6 +263,14 @@ class VerifySeed {
         for (final e in slot.entries) {
           e.plannedStartTime ??= i.isEven ? '10:00' : '13:30';
           e.plannedEndTime ??= i.isEven ? '16:00' : '17:30';
+          // お迎えの時刻は先週と今週だけ（来週は前の週の同じ曜日から引き継いで出る）
+          final n = int.tryParse(e.customerId.replaceFirst('dummy-c', ''));
+          final t = off <= 0 && n != null ? pickupTimeOf(n, slot.date) : null;
+          e
+            ..pickupTime = t
+            ..pickupTimeSource = t == null
+                ? null
+                : (n! % 5 == 0 ? PickupTimeSource.manual : PickupTimeSource.group);
           i++;
         }
       }

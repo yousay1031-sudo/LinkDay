@@ -85,8 +85,20 @@ export function buildCustomer(n, now) {
       notes: n % 7 === 0 ? 'ダミー備考: アレルギー確認の表示テスト用' : null,
       isActive: n <= CUSTOMER_COUNT,
       ...usualPickupOf(n),
+      ...schoolOf(n),
     },
   };
+}
+
+/**
+ * 学校と学年（2026-12-02。lib/verify/verify_seed.dart の schoolOf と同じ規則。学校名は架空）。
+ * 8 の倍数は第五中学校（送迎場所3 と同じ学校）。ほかは n % 4 で 小学校 2 校・中学校・高校
+ */
+export const SCHOOLS = ['検証第一小学校', '検証第二小学校', '第五中学校（検証用）', '検証高等学校'];
+export function schoolOf(n) {
+  const k = n % 8 === 0 ? 2 : n % 4;
+  const grade = k <= 1 ? `小${1 + (n % 6)}` : k === 2 ? `中${1 + (n % 3)}` : `高${1 + (n % 3)}`;
+  return { school: SCHOOLS[k], grade };
 }
 
 /** ふだんのお迎え先（lib/verify/verify_seed.dart の _usualPickupOf と同じ規則） */

@@ -35,7 +35,7 @@ export function buildDemoTransport(today) {
     for (let v = 0; v < vehicles; v++) {
       const mine = [];
       for (let i = v; i < list.length; i += vehicles) mine.push(list[i]);
-      const take = mine.slice(0, v === 2 ? 4 : 6);
+      const take = mine.slice(0, v === 2 ? 6 : 8);
       out.push({
         id: `${date}_${type}_${v}`,
         data: {
@@ -44,7 +44,8 @@ export function buildDemoTransport(today) {
           transportType: type,
           vehicleIndex: v,
           vehicleName: NAMES[v],
-          capacity: v === 2 ? 4 : 6,
+          // 便の項目は入れない（今までの形。アプリは 1 便として読む）
+          capacity: v === 2 ? 6 : 8,
           stops: take.map((c, i) => ({
             customerId: c.id,
             customerName: c.data.name,

@@ -11,7 +11,8 @@ export function buildDemoSettings() {
     facilityLng: 143.1946,
     vehicleCount: 3,
     vehicleNames: ['車両A', '車両B', '車両C'],
-    vehicleCapacities: [6, 6, 4],
+    // 2026-12-02: 8・8・6（22 席）。火・土は 1 便で足り、水は 2 便が要る日になる
+    vehicleCapacities: [8, 8, 6],
     maxStudentsPerDay: 20,
     defaultPickupStart: '08:30',
     defaultDropoffEnd: '16:30',
@@ -27,5 +28,10 @@ export function buildDemoSettings() {
     // 帰りのお送りも行う（2026-12-01）。既定どおり「行わない」。お送りのルートは
     // dummy_transport.mjs が作るが、画面には出ない（設定で「行う」にすると出る）
     dropoffEnabled: false,
+    // お迎えの便（2026-12-02）。最初の値のまま
+    tripWindowMinutes: 20,
+    maxWaitMinutes: 15,
+    vehicleTurnaroundMinutes: 40,
+    maxTripsPerVehicle: 2,
   };
 }
