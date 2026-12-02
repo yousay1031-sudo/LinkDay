@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
@@ -323,9 +324,10 @@ class TransportPlanService extends ChangeNotifier {
     final facilityLat = settings.facilityLat ?? 42.924;
     final facilityLng = settings.facilityLng ?? 143.196;
 
-    // クラスタリング（Haversine 距離ベース）
+    // 車への振り分け（同じお迎え先は同じ車。方角の順に連続したかたまりで、定員の比）
     final clusters = _clusterCustomers(
       customers,
+      addresses,
       latLngs,
       facilityLat,
       facilityLng,
@@ -783,100 +785,318 @@ class TransportPlanService extends ChangeNotifier {
         'stops=${reorderedStops.map((s) => '「${s.customerName}=${s.scheduledTime}」').join(", ")}');
   }
 
-  // ── クラスタリング ────────────────────────────────────────────
+  // ── 車への振り分け ────────────────────────────────────────────
 
-  /// k-means 的な単純クラスタリング（Haversine距離）
+  /// 車への振り分け（2026-12-02）
+  ///
+  /// 1. 同じお迎え先（住所が同じ、または位置が同じ）の児童を 1 つの組にする
+  /// 2. 位置のある組を事業所から見た方角の順に並べ、連続したかたまりで車に区切る。
+  ///    車ごとの人数は定員の比。定員を超えないように区切る（組の人数が定員を
+  ///    超えるときだけ組を分ける）。全部の定員でも足りないときは超えて入れる
+  /// 3. 位置の無い組（住所の文字が同じなら同じ組）は、空きの多い車に入れる
+  /// 4. どこから数え始めるかは、車をまたぐ組が少ない所 → 方角の空きが大きい所
+  ///    → 方角の小さい所の順で決める（同じ入力なら同じ結果）
   List<List<Customer>> _clusterCustomers(
     List<Customer> customers,
+    List<String> addresses,
     List<({double lat, double lng})?> latLngs,
     double facilityLat,
     double facilityLng,
     int vehicleCount,
     List<int> capacities,
   ) {
-    final clusters = List.generate(vehicleCount, (_) => <Customer>[]);
+    final idx = assignVehicles(
+      ids: [for (final c in customers) c.id],
+      addresses: addresses,
+      latLngs: latLngs,
+      facilityLat: facilityLat,
+      facilityLng: facilityLng,
+      capacities: [
+        for (var v = 0; v < vehicleCount; v++)
+          v < capacities.length ? capacities[v] : 5,
+      ],
+    );
+    return [
+      for (final list in idx) [for (final i in list) customers[i]],
+    ];
+  }
 
-    // LatLng がある顧客とない顧客を分ける
-    final withGeo = <int>[]; // インデックス
-    final withoutGeo = <int>[];
-    for (int i = 0; i < customers.length; i++) {
-      if (i < latLngs.length && latLngs[i] != null) {
-        withGeo.add(i);
+  /// 住所の文字の比べ方（空白を除き、全角の英数字・記号を半角に、ハイフンの類いを揃える）
+  @visibleForTesting
+  static String normalizeAddress(String a) {
+    final b = StringBuffer();
+    for (final r in a.runes) {
+      if (r == 0x20 || r == 0x3000 || r == 0x09 || r == 0x0A || r == 0x0D) {
+        continue;
+      }
+      if (r == 0xFF0D || r == 0x2010 || r == 0x2212 || r == 0x2013 || r == 0x2014) {
+        b.write('-');
+      } else if (r >= 0xFF01 && r <= 0xFF5E) {
+        b.writeCharCode(r - 0xFEE0);
       } else {
-        withoutGeo.add(i);
+        b.writeCharCode(r);
+      }
+    }
+    return b.toString();
+  }
+
+  /// 車への振り分け（児童の番号の一覧を車ごとに返す）。[_clusterCustomers] の中身
+  @visibleForTesting
+  static List<List<int>> assignVehicles({
+    required List<String> ids,
+    required List<String> addresses,
+    required List<({double lat, double lng})?> latLngs,
+    required double facilityLat,
+    required double facilityLng,
+    required List<int> capacities,
+  }) {
+    final n = ids.length;
+    final vc = capacities.length;
+    final out = List.generate(vc, (_) => <int>[]);
+    if (vc == 0 || n == 0) return out;
+    final caps = [for (final c in capacities) c < 0 ? 0 : c];
+
+    // 並べる順を入力の順によらないものにする（ID の順）
+    final order = List<int>.generate(n, (i) => i)
+      ..sort((a, b) {
+        final c = ids[a].compareTo(ids[b]);
+        return c != 0 ? c : a.compareTo(b);
+      });
+    ({double lat, double lng})? llOf(int i) => i < latLngs.length ? latLngs[i] : null;
+    String addrOf(int i) => normalizeAddress(i < addresses.length ? addresses[i] : '');
+
+    // ── 1. 同じお迎え先の組（住所が同じ、または位置が同じ）──
+    final parent = List<int>.generate(n, (i) => i);
+    int find(int x) {
+      while (parent[x] != x) {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+      }
+      return x;
+    }
+
+    void union(int a, int b) {
+      final ra = find(a), rb = find(b);
+      if (ra == rb) return;
+      // ID の順で先の児童を代表にする
+      if (order.indexOf(ra) < order.indexOf(rb)) {
+        parent[rb] = ra;
+      } else {
+        parent[ra] = rb;
       }
     }
 
-    // 事業所を中心に最もバランスよく割り当て（角度ベースのセクター分割）
-    if (withGeo.isNotEmpty) {
-      // 各顧客の事業所からの角度を計算
-      final angles = withGeo.map((i) {
-        final ll = latLngs[i]!;
-        return _mathAtan2(
-          ll.lng - facilityLng,
-          ll.lat - facilityLat,
-        );
-      }).toList();
-
-      // 角度でソート
-      final sortedIndices = List<int>.generate(withGeo.length, (i) => i)
-        ..sort((a, b) => angles[a].compareTo(angles[b]));
-
-      // 均等に車両に割り当て
-      for (int si = 0; si < sortedIndices.length; si++) {
-        final customerIdx = withGeo[sortedIndices[si]];
-        final vehicleIdx = si % vehicleCount;
-        // 定員チェック
-        int targetVehicle = vehicleIdx;
-        for (int v = 0; v < vehicleCount; v++) {
-          final candidate = (vehicleIdx + v) % vehicleCount;
-          final cap = candidate < capacities.length ? capacities[candidate] : 5;
-          if (clusters[candidate].length < cap) {
-            targetVehicle = candidate;
-            break;
-          }
+    final byAddr = <String, int>{};
+    final byPos = <String, int>{};
+    for (final i in order) {
+      final a = addrOf(i);
+      if (a.isNotEmpty) {
+        final f = byAddr[a];
+        if (f == null) {
+          byAddr[a] = i;
+        } else {
+          union(f, i);
         }
-        clusters[targetVehicle].add(customers[customerIdx]);
       }
-    }
-
-    // LatLng なし顧客は余裕のある車両に均等配置
-    for (final i in withoutGeo) {
-      int targetVehicle = 0;
-      int minCount = clusters[0].length;
-      for (int v = 1; v < vehicleCount; v++) {
-        if (clusters[v].length < minCount) {
-          minCount = clusters[v].length;
-          targetVehicle = v;
+      final ll = llOf(i);
+      if (ll != null) {
+        // 約 1m の違いは同じ位置とみなす
+        final k = '${(ll.lat * 1e5).round()},${(ll.lng * 1e5).round()}';
+        final f = byPos[k];
+        if (f == null) {
+          byPos[k] = i;
+        } else {
+          union(f, i);
         }
       }
-      clusters[targetVehicle].add(customers[i]);
+    }
+    final groupsByRoot = <int, List<int>>{};
+    for (final i in order) {
+      groupsByRoot.putIfAbsent(find(i), () => []).add(i);
+    }
+    final groups = groupsByRoot.values.toList();
+
+    // ── 2. 位置のある組を方角の順に並べる ──
+    final geo = <_Unit>[];
+    final noGeo = <List<int>>[];
+    final cosLat = math.cos(facilityLat * math.pi / 180);
+    for (final g in groups) {
+      final withLl = g.where((i) => llOf(i) != null);
+      if (withLl.isEmpty) {
+        noGeo.add(g);
+        continue;
+      }
+      final ll = llOf(withLl.first)!; // ID の順で先の児童の位置
+      final dx = (ll.lng - facilityLng) * cosLat;
+      final dy = ll.lat - facilityLat;
+      var ang = math.atan2(dx, dy); // 北が 0、東回り
+      if (ang < 0) ang += 2 * math.pi;
+      geo.add(_Unit(g, ang, dx * dx + dy * dy, ids[g.first]));
+    }
+    geo.sort((a, b) {
+      var c = a.angle.compareTo(b.angle);
+      if (c != 0) return c;
+      c = a.dist.compareTo(b.dist);
+      return c != 0 ? c : a.key.compareTo(b.key);
+    });
+
+    final load = List<int>.filled(vc, 0);
+    if (geo.isNotEmpty) {
+      final total = geo.fold(0, (s, u) => s + u.members.length);
+      final sizes = _proportional(total, caps);
+      _Cut? best;
+      for (var r = 0; r < geo.length; r++) {
+        final seq = [...geo.sublist(r), ...geo.sublist(0, r)];
+        final cut = _cut(seq, sizes, caps);
+        // 数え始める前の方角の空き
+        final prev = geo[(r - 1 + geo.length) % geo.length].angle;
+        var gap = geo[r].angle - prev;
+        if (gap <= 0) gap += 2 * math.pi;
+        if (geo.length == 1) gap = 2 * math.pi;
+        final cand = _Cut(cut.bounds, cut.splits, gap, r, seq);
+        if (best == null ||
+            cand.splits < best.splits ||
+            (cand.splits == best.splits && cand.gap > best.gap + 1e-12)) {
+          best = cand;
+        }
+      }
+      final flat = [for (final u in best!.seq) ...u.members];
+      var from = 0;
+      for (var v = 0; v < vc; v++) {
+        final to = best.bounds[v];
+        out[v].addAll(flat.sublist(from, to));
+        load[v] = to - from;
+        from = to;
+      }
     }
 
-    return clusters;
-  }
-
-  static double _mathAtan2(double y, double x) {
-    return _atan2(y, x);
-  }
-
-  static double _atan2(double y, double x) {
-    const pi = 3.14159265358979;
-    if (x > 0) return _atan(y / x);
-    if (x < 0 && y >= 0) return _atan(y / x) + pi;
-    if (x < 0 && y < 0) return _atan(y / x) - pi;
-    if (x == 0 && y > 0) return pi / 2;
-    if (x == 0 && y < 0) return -pi / 2;
-    return 0;
-  }
-
-  static double _atan(double x) {
-    // 近似 arctan
-    const pi = 3.14159265358979;
-    if (x.abs() > 1) {
-      return (x > 0 ? 1 : -1) * pi / 2 - _atan(1 / x);
+    // ── 3. 位置の無い組は、空きの多い車へ（大きい組から）──
+    noGeo.sort((a, b) {
+      final c = b.length.compareTo(a.length);
+      return c != 0 ? c : ids[a.first].compareTo(ids[b.first]);
+    });
+    int mostFree() {
+      var best = 0;
+      for (var v = 1; v < vc; v++) {
+        if (caps[v] - load[v] > caps[best] - load[best]) best = v;
+      }
+      return best;
     }
-    return x - x * x * x / 3 + x * x * x * x * x / 5;
+
+    for (final g in noGeo) {
+      final v = mostFree();
+      final freeAll = [for (var x = 0; x < vc; x++) caps[x] - load[x]]
+          .fold(0, (s, f) => s + (f > 0 ? f : 0));
+      if (caps[v] - load[v] >= g.length || freeAll < g.length) {
+        // 1 台に入る、または全部の空きでも足りない → 組のまま 1 台へ
+        out[v].addAll(g);
+        load[v] += g.length;
+        continue;
+      }
+      // どの車にも組のままでは入らないが、空きは足りる → 空きの多い車から分ける
+      var rest = [...g];
+      while (rest.isNotEmpty) {
+        final w = mostFree();
+        final take = math.min(caps[w] - load[w], rest.length);
+        out[w].addAll(rest.take(take));
+        load[w] += take;
+        rest = rest.sublist(take);
+      }
+    }
+    return out;
+  }
+
+  /// 人数を定員の比で分ける（端数は大きい順。合計は [total]）
+  static List<int> _proportional(int total, List<int> caps) {
+    final sum = caps.fold(0, (s, c) => s + c);
+    final vc = caps.length;
+    if (sum == 0) {
+      return [for (var v = 0; v < vc; v++) total ~/ vc + (v < total % vc ? 1 : 0)];
+    }
+    final exact = [for (final c in caps) total * c / sum];
+    final sizes = [for (final e in exact) e.floor()];
+    var rest = total - sizes.fold(0, (s, x) => s + x);
+    final byRem = List<int>.generate(vc, (v) => v)
+      ..sort((a, b) {
+        final c = (exact[b] - sizes[b]).compareTo(exact[a] - sizes[a]);
+        return c != 0 ? c : a.compareTo(b);
+      });
+    for (final v in byRem) {
+      if (rest == 0) break;
+      sizes[v]++;
+      rest--;
+    }
+    return sizes;
+  }
+
+  /// 方角の順に並べた組を、車ごとの区切り（人数の累計）に分ける。
+  /// 区切りは組の切れ目に寄せる（定員を超えない範囲で、近いほう）。
+  /// 寄せられないときだけ組の中で区切る
+  static ({List<int> bounds, int splits}) _cut(
+      List<_Unit> seq, List<int> sizes, List<int> caps) {
+    final vc = caps.length;
+    final total = seq.fold(0, (s, u) => s + u.members.length);
+    final edges = <int>[0];
+    for (final u in seq) {
+      edges.add(edges.last + u.members.length);
+    }
+    final sumCap = caps.fold(0, (s, c) => s + c);
+    final short = total > sumCap; // 車が足りない（定員は見ない）
+    final bounds = <int>[];
+    var prev = 0;
+    var target = 0;
+    for (var v = 0; v < vc; v++) {
+      target += sizes[v];
+      if (v == vc - 1) {
+        bounds.add(total);
+        break;
+      }
+      var capRest = 0;
+      for (var w = v + 1; w < vc; w++) {
+        capRest += caps[w];
+      }
+      final lo = short ? prev : math.max(prev, total - capRest);
+      final hi = short ? total : math.min(total, prev + caps[v]);
+      bool ok(int p) => p >= prev && p >= lo && p <= hi;
+      // target をはさむ組の切れ目
+      var below = 0, above = total;
+      for (final e in edges) {
+        if (e <= target) below = e;
+        if (e >= target) {
+          above = e;
+          break;
+        }
+      }
+      final cands = [below, above].where(ok).toList()
+        ..sort((a, b) {
+          final c = (a - target).abs().compareTo((b - target).abs());
+          return c != 0 ? c : b.compareTo(a);
+        });
+      int pos;
+      if (cands.isNotEmpty) {
+        pos = cands.first;
+      } else {
+        // 近くの切れ目では定員を超える → 定員の範囲で組の中で区切る
+        // （ほかの切れ目に入るものがあれば、そちらを使う）
+        final anyEdge = edges.where(ok).toList()
+          ..sort((a, b) {
+            final c = (a - target).abs().compareTo((b - target).abs());
+            return c != 0 ? c : b.compareTo(a);
+          });
+        pos = anyEdge.isNotEmpty
+            ? anyEdge.first
+            : (lo <= hi ? target.clamp(lo, hi) : math.max(prev, target));
+      }
+      bounds.add(pos);
+      prev = pos;
+    }
+    // 車をまたいだ組の数
+    var splits = 0;
+    for (var k = 0; k < seq.length; k++) {
+      final a = edges[k], b = edges[k + 1];
+      if (bounds.any((p) => p > a && p < b)) splits++;
+    }
+    return (bounds: bounds, splits: splits);
   }
 }
 
@@ -914,4 +1134,22 @@ class _DateState {
     await sub?.cancel();
     complete();
   }
+}
+
+/// 振り分けの組（同じお迎え先の児童）
+class _Unit {
+  final List<int> members;
+  final double angle;
+  final double dist;
+  final String key;
+  _Unit(this.members, this.angle, this.dist, this.key);
+}
+
+class _Cut {
+  final List<int> bounds;
+  final int splits;
+  final double gap;
+  final int start;
+  final List<_Unit> seq;
+  _Cut(this.bounds, this.splits, this.gap, this.start, this.seq);
 }

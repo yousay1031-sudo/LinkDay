@@ -20,6 +20,9 @@ const AREAS = [
   '帯広市西19条南4丁目（検証用）', '音更町木野大通西（検証用）',
   '帯広市柏林台西町（検証用）', '帯広市自由が丘（検証用）',
 ];
+/** 第五中学校（架空。8 の倍数の児童の送迎場所3。住所と位置は全員同じ） */
+export const SCHOOL = '帯広市（検証用・第五中学校）';
+export const SCHOOL_LAT = 42.935, SCHOOL_LNG = 143.215;
 const DAY_PATTERNS = [[1, 3, 5], [2, 4], [1, 2, 3, 4, 5], [6], [1, 5, 6], [3, 4, 5]];
 
 const ymd = (d) =>
@@ -38,13 +41,16 @@ export function buildCustomer(n, now) {
   const area = AREAS[n % AREAS.length];
   const addresses = [`${area} ${n}番`];
   if (n % 4 === 0) addresses.push(`帯広市（検証用・祖父母宅）${n + 100}番`);
-  if (n % 8 === 0) addresses.push(`帯広市（検証用・第五中学校）${n + 200}番`);
+  // 第五中学校は 8 の倍数の児童が共通（同じお迎え先の児童が同じ車に入るかの確認用）
+  if (n % 8 === 0) addresses.push(SCHOOL);
   // お迎え先の呼び名（3 人に 1 人は送迎場所1 の呼び名を空にする）
   const labels = [n % 3 === 0 ? null : '自宅', '祖父母宅', '五中'];
   const transportLocations = addresses.map((address, i) => {
     const k = (n + i) % 5;
     let lat = null, lng = null, status = 'unresolved';
-    if (k === 0 || k === 1) {
+    if (i === 2) {
+      lat = SCHOOL_LAT; lng = SCHOOL_LNG; status = 'resolved';
+    } else if (k === 0 || k === 1) {
       lat = 42.92 + (n % 9) * 0.004 + i * 0.002;
       lng = 143.19 + (n % 7) * 0.005 + i * 0.002;
       status = 'resolved';

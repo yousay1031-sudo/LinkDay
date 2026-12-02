@@ -123,7 +123,8 @@ class VerifySeed {
     final locations = [
       '$area $n番',
       if (n % 4 == 0) '帯広市（検証用・祖父母宅）${n + 100}番',
-      if (n % 8 == 0) '帯広市（検証用・第五中学校）${n + 200}番',
+      // 第五中学校は 8 の倍数の児童が共通（同じお迎え先の児童が同じ車に入るかの確認用）
+      if (n % 8 == 0) '帯広市（検証用・第五中学校）',
     ];
     // お迎え先の呼び名（3 人に 1 人は送迎場所1 の呼び名を空にする）
     final labels = <String?>[n % 3 == 0 ? null : '自宅', '祖父母宅', '五中']
@@ -136,7 +137,12 @@ class VerifySeed {
     final status = <String>[];
     for (var i = 0; i < locations.length; i++) {
       final k = (n + i) % 5;
-      if (k == 0 || k == 1) {
+      if (i == 2) {
+        // 第五中学校（全員同じ位置）
+        lats.add(42.935);
+        lngs.add(143.215);
+        status.add(Customer.locResolved);
+      } else if (k == 0 || k == 1) {
         lats.add(42.92 + (n % 9) * 0.004 + i * 0.002);
         lngs.add(143.19 + (n % 7) * 0.005 + i * 0.002);
         status.add(Customer.locResolved);
