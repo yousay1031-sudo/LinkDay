@@ -29,8 +29,10 @@ class TransportPdfService {
     Set<String> pickupChangedIds = const {},
     bool includeDropoff = true,
     Map<String, String?> pickupTimes = const {},
+    List<String> notRiding = const [],
   }) async {
     final bytes = await buildPdf(dateKey, routes,
+        notRiding: notRiding,
         includeDropoff: includeDropoff,
         absentIds: absentIds,
         noPickupIds: noPickupIds,
@@ -60,6 +62,7 @@ class TransportPdfService {
     Set<String> pickupChangedIds = const {},
     bool includeDropoff = true,
     Map<String, String?> pickupTimes = const {},
+    List<String> notRiding = const [],
     required pw.Font regular,
     required pw.Font bold,
   }) async {
@@ -121,6 +124,19 @@ class TransportPdfService {
                 child: pw.Text(
                     '注意　ルートを作ったあとでお迎え先が変わった児童がいます。'
                     'ルートを直してから使ってください',
+                    style: boldStyle.copyWith(color: PdfColors.red800)),
+              ),
+            // どの便にも乗れていない児童（画面の上と同じ）
+            if (notRiding.isNotEmpty)
+              pw.Container(
+                margin: const pw.EdgeInsets.only(bottom: 4),
+                padding:
+                    const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColors.red800, width: 1),
+                ),
+                child: pw.Text(
+                    '注意　お迎え：乗れていない児童 ${notRiding.length}名（${notRiding.join('、')}）',
                     style: boldStyle.copyWith(color: PdfColors.red800)),
               ),
             for (final note in TransportShortage.notes(routes,

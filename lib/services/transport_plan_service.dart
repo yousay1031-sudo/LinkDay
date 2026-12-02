@@ -14,6 +14,7 @@ import '../data/staff_session.dart';
 import '../models/customer.dart';
 import '../models/pickup_choice.dart';
 import '../models/transport_plan.dart';
+import '../utils/clock_time.dart';
 import '../utils/geo_util.dart';
 import 'google_maps_service.dart';
 import 'maps_js_service.dart';
@@ -339,12 +340,18 @@ class TransportPlanService extends ChangeNotifier {
   /// お迎え（2026-12-01）: [pickupChoices]（児童 ID → その日のお迎え先）を渡すと、
   /// 「お迎えなし」の児童は入れず、その日のお迎え先の住所・座標で停留所を作る。
   /// 渡さない児童・お送りは今までどおり送迎場所1。
+  ///
+  /// 便（2026-12-02）: お迎えで [pickupTimes]（児童 ID → その日のお迎えの時刻 "14:40"。
+  /// 未設定は null）を渡すと、時刻で便に分けてから振り分ける（[planPickupTrips]）。
+  /// 定員を超えて詰め込まず、乗れない児童はどのルートにも入れない（画面で「乗れていない児童」）。
+  /// 渡さないとき・お送りは今までどおり 1 便で、場所だけで振り分ける（足りなければ超えて入れる）。
   Future<List<TransportVehicleRoute>> autoGroupCustomers({
     required String dateKey,
     required List<Customer> customers,
     required TransportType type,
     String? apiKey,
     Map<String, PickupChoice>? pickupChoices,
+    Map<String, String?>? pickupTimes,
   }) async {
     if (type == TransportType.pickup && pickupChoices != null) {
       customers = [
@@ -419,6 +426,80 @@ class TransportPlanService extends ChangeNotifier {
     // 事業所座標
     final facilityLat = settings.facilityLat ?? 42.924;
     final facilityLng = settings.facilityLng ?? 143.196;
+
+    TransportStop stopOf(Customer customer, int j) {
+      final ci = customers.indexOf(customer);
+      final ll = ci < latLngs.length ? latLngs[ci] : null;
+      final addr = ci < addresses.length ? addresses[ci] : '';
+      final loc = customer.transportLocations.isEmpty ? null : locOf(customer);
+      return TransportStop(
+        customerId: customer.id,
+        customerName: customer.name,
+        address: addr,
+        lat: ll?.lat,
+        lng: ll?.lng,
+        orderIndex: j,
+        locationIndex: loc,
+        locationLabel: loc == null ? null : customer.transportLabel(loc),
+        pickupTime: pickupTimes == null ? null : ClockTime.normalize(pickupTimes[customer.id]),
+      );
+    }
+
+    TransportVehicleRoute routeOf(int i, int trip, List<TransportStop> stops) =>
+        TransportVehicleRoute(
+          vehicleName: i < vehicleNames.length ? vehicleNames[i] : '車両${i + 1}',
+          vehicleIndex: i,
+          transportType: type,
+          dateKey: dateKey,
+          trip: trip,
+          stops: stops,
+          capacity: i < vehicleCapacities.length ? vehicleCapacities[i] : 5,
+        );
+
+    // お迎えの便（時刻で便の候補に分け、候補ごとに場所で振り分ける）
+    if (type == TransportType.pickup && pickupTimes != null) {
+      final times = [for (final c in customers) ClockTime.toMinutes(pickupTimes[c.id])];
+      final plan = planPickupTrips(
+        ids: [for (final c in customers) c.id],
+        addresses: addresses,
+        latLngs: latLngs,
+        times: times,
+        facilityLat: facilityLat,
+        facilityLng: facilityLng,
+        capacities: [
+          for (var v = 0; v < vehicleCount; v++)
+            v < vehicleCapacities.length ? vehicleCapacities[v] : 5,
+        ],
+        windowMinutes: settings.tripWindowMinutes,
+        turnaroundMinutes: settings.vehicleTurnaroundMinutes,
+        maxTrips: settings.maxTripsPerVehicle,
+      );
+      final out = <TransportVehicleRoute>[];
+      for (final pr in plan.routes) {
+        // 停留所は時刻の順（同じ時刻は振り分けの順＝方角の順）。時刻の無い児童は後ろ
+        final members = [...pr.members];
+        final pos = {for (var k = 0; k < members.length; k++) members[k]: k};
+        members.sort((a, b) {
+          final x = times[a], y = times[b];
+          if (x != null && y != null && x != y) return x.compareTo(y);
+          if ((x == null) != (y == null)) return x == null ? 1 : -1;
+          return pos[a]!.compareTo(pos[b]!);
+        });
+        out.add(routeOf(pr.vehicle, pr.trip,
+            [for (var j = 0; j < members.length; j++) stopOf(customers[members[j]], j)]));
+      }
+      // どの車にも 1 便のルートを置く（空でも）
+      for (var v = 0; v < vehicleCount; v++) {
+        if (!out.any((r) => r.vehicleIndex == v && r.trip == 1)) out.add(routeOf(v, 1, []));
+      }
+      out.sort((a, b) {
+        final c = a.trip.compareTo(b.trip);
+        return c != 0 ? c : a.vehicleIndex.compareTo(b.vehicleIndex);
+      });
+      debugPrint('[TransportPlanService] trips: routes=${out.length}, '
+          'notRiding=${plan.notRiding.length}, untimed=${plan.untimed.length}');
+      return out;
+    }
 
     // 車への振り分け（同じお迎え先は同じ車。方角の順に連続したかたまりで、定員の比）
     final clusters = _clusterCustomers(
@@ -936,24 +1017,18 @@ class TransportPlanService extends ChangeNotifier {
     return b.toString();
   }
 
-  /// 車への振り分け（児童の番号の一覧を車ごとに返す）。[_clusterCustomers] の中身
-  @visibleForTesting
-  static List<List<int>> assignVehicles({
+  /// 同じお迎え先（住所の文字が同じ、または位置が同じ）の児童の組（児童の番号。ID の順）。
+  /// 住所も位置も無い児童は 1 人ずつ
+  static List<List<int>> placeGroups({
     required List<String> ids,
     required List<String> addresses,
     required List<({double lat, double lng})?> latLngs,
-    required double facilityLat,
-    required double facilityLng,
-    required List<int> capacities,
+    Iterable<int>? only,
   }) {
     final n = ids.length;
-    final vc = capacities.length;
-    final out = List.generate(vc, (_) => <int>[]);
-    if (vc == 0 || n == 0) return out;
-    final caps = [for (final c in capacities) c < 0 ? 0 : c];
-
+    final pick = only?.toSet();
     // 並べる順を入力の順によらないものにする（ID の順）
-    final order = List<int>.generate(n, (i) => i)
+    final order = [for (var i = 0; i < n; i++) if (pick == null || pick.contains(i)) i]
       ..sort((a, b) {
         final c = ids[a].compareTo(ids[b]);
         return c != 0 ? c : a.compareTo(b);
@@ -1011,6 +1086,29 @@ class TransportPlanService extends ChangeNotifier {
       groupsByRoot.putIfAbsent(find(i), () => []).add(i);
     }
     final groups = groupsByRoot.values.toList();
+    return groups;
+  }
+
+  /// 車への振り分け（児童の番号の一覧を車ごとに返す）。[_clusterCustomers] の中身
+  @visibleForTesting
+  static List<List<int>> assignVehicles({
+    required List<String> ids,
+    required List<String> addresses,
+    required List<({double lat, double lng})?> latLngs,
+    required double facilityLat,
+    required double facilityLng,
+    required List<int> capacities,
+  }) {
+    final n = ids.length;
+    final vc = capacities.length;
+    final out = List.generate(vc, (_) => <int>[]);
+    if (vc == 0 || n == 0) return out;
+    final caps = [for (final c in capacities) c < 0 ? 0 : c];
+
+    ({double lat, double lng})? llOf(int i) => i < latLngs.length ? latLngs[i] : null;
+
+    // ── 1. 同じお迎え先の組（住所が同じ、または位置が同じ）──
+    final groups = placeGroups(ids: ids, addresses: addresses, latLngs: latLngs);
 
     // ── 2. 位置のある組を方角の順に並べる ──
     final geo = <_Unit>[];
@@ -1100,6 +1198,236 @@ class TransportPlanService extends ChangeNotifier {
       }
     }
     return out;
+  }
+
+  // ── 時刻で便に分ける（2026-12-02）────────────────────────────────
+
+  /// お迎えの便の振り分け（児童の番号で返す。[autoGroupCustomers] の中身）
+  ///
+  /// 1. 時刻のある児童を時刻の早い順に並べ、いちばん早い児童の時刻から [windowMinutes]
+  ///    に収まる児童までを 1 つの便の候補にする。残りで繰り返す
+  /// 2. 候補ごとに、その時刻に出られる車だけで [assignVehicles] の振り分けをする
+  ///    （同じお迎え先は同じ車、方角の順に連続したかたまり、定員は超えない）。
+  ///    乗る人数に足りるだけの車を使い（定員の大きい車から）、残りの車はあとの便に残す。
+  ///    車は、前の便の候補のいちばん早い時刻から [turnaroundMinutes] たてば次の便に使える。
+  ///    [maxTrips] を超えては使わない。便の番号は出発の順（どの車も同じ便には 1 回だけ）
+  /// 3. 席が足りなければ、時刻の遅い児童から（同じお迎え先の組はなるべく分けずに）
+  ///    次に車が出られる便に回す。どの便にも乗れない児童は [TripPlan.notRiding]
+  /// 4. 時刻の無い児童は便の候補に入れず、空きのある便の車に [assignVehicles] の
+  ///    決め方で入れる（[TripPlan.untimed]）。空きが無ければ [TripPlan.notRiding]
+  /// 同じ入力なら同じ結果（入力の並びにもよらない）。
+  static TripPlan planPickupTrips({
+    required List<String> ids,
+    required List<String> addresses,
+    required List<({double lat, double lng})?> latLngs,
+    required List<int?> times,
+    required double facilityLat,
+    required double facilityLng,
+    required List<int> capacities,
+    required int windowMinutes,
+    required int turnaroundMinutes,
+    required int maxTrips,
+  }) {
+    final n = ids.length;
+    final vc = capacities.length;
+    final caps = [for (final c in capacities) c < 0 ? 0 : c];
+    final routes = <PlannedTrip>[];
+    final notRiding = <int>[];
+    final untimed = <int>[for (var i = 0; i < n; i++) if (i >= times.length || times[i] == null) i];
+    if (vc == 0) {
+      return TripPlan(routes, [for (var i = 0; i < n; i++) i]..sort((a, b) => ids[a].compareTo(ids[b])), untimed);
+    }
+    int timeOf(int i) => times[i]!;
+    int byTime(int a, int b) {
+      final c = timeOf(a).compareTo(timeOf(b));
+      if (c != 0) return c;
+      final d = ids[a].compareTo(ids[b]);
+      return d != 0 ? d : a.compareTo(b);
+    }
+
+    // ── 1. 便の候補 ──
+    final timed = [for (var i = 0; i < n; i++) if (i < times.length && times[i] != null) i]..sort(byTime);
+    final queue = <_TripCand>[];
+    for (var k = 0; k < timed.length;) {
+      final start = timeOf(timed[k]);
+      final members = <int>[];
+      while (k < timed.length && timeOf(timed[k]) <= start + windowMinutes) {
+        members.add(timed[k++]);
+      }
+      queue.add(_TripCand(start, members));
+    }
+
+    final tripsUsed = List<int>.filled(vc, 0);
+    final nextFree = List<int?>.filled(vc, null);
+    // 便ごとの出発（時刻と、その便のルートの番号）
+    final departures = <(int, List<int>)>[];
+
+    void pushTo(int time, List<int> members) {
+      // 出られる時刻までに始まる候補があれば、そこへ（そこでも乗れなければ、さらに次へ）
+      if (queue.isNotEmpty && queue.first.start <= time) {
+        queue.first.members.addAll(members);
+        return;
+      }
+      var at = 0;
+      while (at < queue.length && queue[at].start < time) {
+        at++;
+      }
+      queue.insert(at, _TripCand(time, members));
+    }
+
+    while (queue.isNotEmpty) {
+      final c = queue.removeAt(0);
+      final members = [...c.members]..sort(byTime);
+      final t = c.start;
+      final avail = [
+        for (var v = 0; v < vc; v++)
+          if (tripsUsed[v] < maxTrips && (nextFree[v] == null || nextFree[v]! <= t)) v
+      ];
+      int? nextDeparture() {
+        int? best;
+        for (var v = 0; v < vc; v++) {
+          final f = nextFree[v];
+          if (tripsUsed[v] >= maxTrips || f == null || f <= t) continue;
+          if (best == null || f < best) best = f;
+        }
+        return best;
+      }
+
+      if (avail.isEmpty) {
+        final nf = nextDeparture();
+        if (nf == null) {
+          notRiding.addAll(members);
+        } else {
+          pushTo(nf, members);
+        }
+        continue;
+      }
+      final seats = avail.fold(0, (s, v) => s + caps[v]);
+      // 乗る児童: 時刻の早い組から、組のまま席に入るだけ（入らない組からあとは次の便へ）
+      final groups = placeGroups(ids: ids, addresses: addresses, latLngs: latLngs, only: members)
+        ..sort((a, b) {
+          final x = a.map(timeOf).reduce(math.min), y = b.map(timeOf).reduce(math.min);
+          if (x != y) return x.compareTo(y);
+          return ids[a.first].compareTo(ids[b.first]);
+        });
+      final riders = <int>[], rest = <int>[];
+      for (final g in groups) {
+        if (rest.isEmpty && riders.length + g.length <= seats) {
+          riders.addAll(g);
+        } else {
+          rest.addAll(g);
+        }
+      }
+      if (riders.isEmpty && seats > 0) {
+        // いちばん早い組が席より多い: その組だけは分ける
+        final first = [...groups.first]..sort(byTime);
+        riders.addAll(first.take(seats));
+        rest
+          ..removeWhere(first.take(seats).contains)
+          ..sort(byTime);
+      }
+      if (riders.isEmpty) {
+        notRiding.addAll(members);
+        continue;
+      }
+      // 乗る人数に足りるだけの車を使う（定員の大きい車から。同じなら車の番号の順）。
+      // 使わない車は、あとの便のために残す
+      final byCap = [...avail]
+        ..sort((a, b) {
+          final c = caps[b].compareTo(caps[a]);
+          return c != 0 ? c : a.compareTo(b);
+        });
+      final use = <int>[];
+      var got = 0;
+      for (final v in byCap) {
+        if (got >= riders.length) break;
+        use.add(v);
+        got += caps[v];
+      }
+      use.sort();
+      final idx = assignVehicles(
+        ids: [for (final i in riders) ids[i]],
+        addresses: [for (final i in riders) i < addresses.length ? addresses[i] : ''],
+        latLngs: [for (final i in riders) i < latLngs.length ? latLngs[i] : null],
+        facilityLat: facilityLat,
+        facilityLng: facilityLng,
+        capacities: [for (final v in use) caps[v]],
+      );
+      // 便の番号は出発の順（1 便、2 便…）。同じ便に同じ車は 1 回だけ
+      final tripNo = departures.length + 1;
+      final dep = <int>[];
+      for (var k = 0; k < use.length; k++) {
+        if (idx[k].isEmpty) continue;
+        final v = use[k];
+        tripsUsed[v]++;
+        nextFree[v] = t + turnaroundMinutes;
+        dep.add(routes.length);
+        routes.add(PlannedTrip(v, tripNo, t, [for (final j in idx[k]) riders[j]]));
+      }
+      departures.add((t, dep));
+      if (rest.isNotEmpty) {
+        final nf = nextDeparture();
+        if (nf == null) {
+          notRiding.addAll(rest);
+        } else {
+          pushTo(nf, rest);
+        }
+      }
+    }
+
+    // ── 4. 時刻の無い児童: 空きのある便の車へ ──
+    if (untimed.isNotEmpty) {
+      // 一度も出ない車は、最初の便（便が無ければ時刻なしの 1 便）に空の車として足す
+      final firstDep = departures.isEmpty ? null : departures.first;
+      final idle = [for (var v = 0; v < vc; v++) if (tripsUsed[v] == 0) v];
+      final idleRoutes = <int>[];
+      for (final v in idle) {
+        idleRoutes.add(routes.length);
+        routes.add(PlannedTrip(v, 1, firstDep?.$1, []));
+      }
+      final deps = [
+        if (firstDep != null) (firstDep.$1, [...firstDep.$2, ...idleRoutes]) else (null, idleRoutes),
+        ...departures.skip(1),
+      ];
+      var waiting = placeGroups(ids: ids, addresses: addresses, latLngs: latLngs, only: untimed)
+        ..sort((a, b) {
+          final c = b.length.compareTo(a.length);
+          return c != 0 ? c : ids[a.first].compareTo(ids[b.first]);
+        });
+      for (final (_, rs) in deps) {
+        if (waiting.isEmpty) break;
+        final free = [for (final r in rs) caps[routes[r].vehicle] - routes[r].members.length];
+        var room = free.fold(0, (s, f) => s + (f > 0 ? f : 0));
+        final take = <int>[], later = <List<int>>[];
+        for (final g in waiting) {
+          if (g.length <= room) {
+            take.addAll(g);
+            room -= g.length;
+          } else {
+            later.add(g);
+          }
+        }
+        waiting = later;
+        if (take.isEmpty) continue;
+        final idx = assignVehicles(
+          ids: [for (final i in take) ids[i]],
+          addresses: [for (final i in take) i < addresses.length ? addresses[i] : ''],
+          latLngs: [for (final i in take) i < latLngs.length ? latLngs[i] : null],
+          facilityLat: facilityLat,
+          facilityLng: facilityLng,
+          capacities: [for (final f in free) f < 0 ? 0 : f],
+        );
+        for (var k = 0; k < rs.length; k++) {
+          routes[rs[k]].members.addAll([for (final j in idx[k]) take[j]]);
+        }
+      }
+      for (final g in waiting) {
+        notRiding.addAll(g);
+      }
+    }
+    notRiding.sort((a, b) => ids[a].compareTo(ids[b]));
+    untimed.sort((a, b) => ids[a].compareTo(ids[b]));
+    return TripPlan(routes, notRiding, untimed);
   }
 
   /// 人数を定員の比で分ける（端数は大きい順。合計は [total]）
@@ -1248,4 +1576,33 @@ class _Cut {
   final int start;
   final List<_Unit> seq;
   _Cut(this.bounds, this.splits, this.gap, this.start, this.seq);
+}
+
+class _TripCand {
+  final int start;
+  final List<int> members;
+  _TripCand(this.start, this.members);
+}
+
+/// 便の振り分けの 1 台分（車の番号・便の番号・出発の時刻（分。時刻の無い便は null）・児童の番号）
+class PlannedTrip {
+  final int vehicle;
+  final int trip;
+  final int? departure;
+  final List<int> members;
+  PlannedTrip(this.vehicle, this.trip, this.departure, this.members);
+}
+
+/// 便の振り分けの結果
+class TripPlan {
+  /// 車 × 便（便の番号は出発の順。時刻の無い児童のために、出ない車を 1 便に足すことがある）
+  final List<PlannedTrip> routes;
+
+  /// どの便にも乗れなかった児童
+  final List<int> notRiding;
+
+  /// 時刻の無い児童（便の候補に入れず、空きのある便の車に入れた。乗れなければ [notRiding] にも入る）
+  final List<int> untimed;
+
+  TripPlan(this.routes, this.notRiding, this.untimed);
 }

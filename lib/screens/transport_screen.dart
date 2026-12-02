@@ -256,6 +256,27 @@ class _TransportScreenState extends State<TransportScreen>
   PickupTimeInfo _pickupTimeOf(String customerId) => WeeklyScheduleService.instance
       .pickupTimeFor(customerId, _entryOf(customerId), _selectedDate);
 
+  /// 利用予定の児童のお迎えの時刻（自動グループ分けに渡す。未設定は null）
+  Map<String, String?> _pickupTimes() =>
+      {for (final c in _scheduledCustomers) c.id: _pickupTimeOf(c.id).time};
+
+  /// お迎えの対象のうち、どのお迎えのルートにも入っていない児童（乗れていない児童）。
+  /// お迎えのルートが 1 つも無い日は数えない
+  List<Customer> _notRiding() {
+    if (_pickupRoutes.isEmpty) return const [];
+    final inRoute = {for (final r in _pickupRoutes) for (final s in r.stops) s.customerId};
+    return [for (final c in _pickupTargets) if (!inRoute.contains(c.id)) c];
+  }
+
+  /// お迎えの対象のうち、お迎えの時刻が未設定の児童
+  List<Customer> _untimedTargets() =>
+      [for (final c in _pickupTargets) if (_pickupTimeOf(c.id).time == null) c];
+
+  /// 自動グループ分けのお迎えのルートを保存する（前のお迎えのルートで、今回に無い便は消す）
+  Future<void> _savePickupRoutes(List<TransportVehicleRoute> routes) =>
+      TransportPlanService.instance.saveRoutes(routes,
+          remove: TransportPlanService.instance.getPickupRoutes(_dateKey));
+
   /// 停留所の行から、その日のお迎えの時刻を入れる（ルートは自動では組み直さない）
   Future<void> _choosePickupTime(TransportStop stop) async {
     final c = CustomerService.instance.getCustomerById(stop.customerId);
@@ -458,6 +479,7 @@ class _TransportScreenState extends State<TransportScreen>
         type: TransportType.pickup,
         apiKey: apiKey,
         pickupChoices: _pickupChoices(),
+        pickupTimes: _pickupTimes(),
       );
       // お送りは「帰りのお送りも行う」ときだけ（行わないときは作らない・消さない）
       final dropoffRoutes = _dropoff
@@ -469,10 +491,8 @@ class _TransportScreenState extends State<TransportScreen>
             )
           : const <TransportVehicleRoute>[];
 
-      // 保存
-      for (final r in pickupRoutes) {
-        await TransportPlanService.instance.saveRoute(r);
-      }
+      // 保存（お迎えは便の数が変わるので、今回に無い便のルートは消す）
+      await _savePickupRoutes(pickupRoutes);
       for (final r in dropoffRoutes) {
         await TransportPlanService.instance.saveRoute(r);
       }
@@ -482,7 +502,7 @@ class _TransportScreenState extends State<TransportScreen>
       _showSnack(_dropoff
           ? '[$mode] ${customers.length}名 → '
               'お迎え${pickupRoutes.length}台 / お送り${dropoffRoutes.length}台'
-          : '[$mode] お迎え ${_pickupTargets.length}名 → ${pickupRoutes.length}台');
+          : '[$mode] お迎え ${_pickupTargets.length}名 → ${_tripSummary(pickupRoutes)}');
     } catch (e) {
       setState(() => _isLoading = false);
       _showSnack('グループ分けエラー: $e', isError: true);
@@ -510,10 +530,15 @@ class _TransportScreenState extends State<TransportScreen>
         apiKey: _jsApiKey,
         pickupChoices:
             type == TransportType.pickup ? _pickupChoices() : null,
+        pickupTimes: type == TransportType.pickup ? _pickupTimes() : null,
       );
 
-      for (final r in routes) {
-        await TransportPlanService.instance.saveRoute(r);
+      if (type == TransportType.pickup) {
+        await _savePickupRoutes(routes);
+      } else {
+        for (final r in routes) {
+          await TransportPlanService.instance.saveRoute(r);
+        }
       }
 
       await _loadRoutes();
@@ -522,7 +547,8 @@ class _TransportScreenState extends State<TransportScreen>
           : customers.length;
       _showSnack(
         '${type == TransportType.pickup ? 'お迎え' : 'お送り'}を自動グループ分けしました'
-        '（$n名 → ${routes.length}台）',
+        '（$n名 → ${type == TransportType.pickup ? _tripSummary(routes) : '${routes.length}台'}）'
+        '${type == TransportType.pickup && _notRiding().isNotEmpty ? '。乗れていない児童 ${_notRiding().length}名' : ''}',
       );
     } catch (e) {
       setState(() => _isLoading = false);
@@ -663,6 +689,7 @@ class _TransportScreenState extends State<TransportScreen>
           noPickupIds: _noPickupIds(),
           pickupChangedIds: stale,
           includeDropoff: _dropoff,
+          notRiding: [for (final c in _notRiding()) c.name],
           pickupTimes: {
             for (final r in _pickupRoutes)
               for (final s in r.stops) s.customerId: _stopTimeOf(s)
@@ -782,6 +809,13 @@ class _TransportScreenState extends State<TransportScreen>
         '${isPickup ? '${to.tripLabel}の' : ''}${to.vehicleName}に移しました');
   }
 
+  /// 「2便・のべ 3台」（1 便だけなら「2台」）
+  String _tripSummary(List<TransportVehicleRoute> routes) {
+    final used = [for (final r in routes) if (r.stops.isNotEmpty) r];
+    final trips = {for (final r in used) r.trip};
+    return trips.length <= 1 ? '${used.length}台' : '${trips.length}便・のべ ${used.length}台';
+  }
+
   /// 便を足す（車ごとに空のルートを作る）
   Future<void> _addTrip(TransportType type) async {
     int next;
@@ -878,6 +912,7 @@ class _TransportScreenState extends State<TransportScreen>
         children: [
           _buildDateNav(),
           if (!_initialLoading) _buildShortageBanner(),
+          if (!_initialLoading) _buildNotRidingBanner(),
           // 帰りのお送りを行わない事業所: タブを出さず、お迎えだけ
           if (_dropoff) _buildTabBar() else _buildPickupHeader(),
           // 操作中（最適化・グループ分け等）の細い進行バー。初回読込は骨格が担当
@@ -1208,6 +1243,22 @@ class _TransportScreenState extends State<TransportScreen>
                 key: const Key('transportNoPickupCount_pickup'),
                 style: const TextStyle(
                     fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+            ),
+          ),
+        // お迎えの時刻が未設定の児童の人数（便の候補に入れず、空きのある車に入れる）
+        if (type == TransportType.pickup && _untimedTargets().isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text(
+                '時刻未設定 ${_untimedTargets().length} 名'
+                '（便の候補に入れず、空きのある便の車に入れます）',
+                key: const Key('transportUntimedCount'),
+                style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.error),
               ),
             ),
           ),
@@ -1893,6 +1944,34 @@ class _TransportScreenState extends State<TransportScreen>
     );
   }
 
+  /// どの便にも乗れていない児童（画面の上。「車が足りません」と同じ扱い）
+  Widget _buildNotRidingBanner() {
+    final list = _notRiding();
+    if (list.isEmpty) return const SizedBox.shrink();
+    return Container(
+      key: const Key('transportNotRiding'),
+      width: double.infinity,
+      color: AppColors.error,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.warning_amber_rounded, color: Colors.white, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'お迎え：乗れていない児童 ${list.length}名（${list.map((c) => c.name).join('、')}）。'
+              '便を足して移すか、設定の「お迎えの便」を見直してください',
+              key: const Key('transportNotRidingText'),
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// 車が足りない・定員を超えている車があるときの注意（画面の上）
   Widget _buildShortageBanner() {
     final notes = TransportShortage.notes(_shownRoutes,
@@ -2066,6 +2145,22 @@ class _TransportScreenState extends State<TransportScreen>
                 borderRadius: BorderRadius.circular(4),
               ),
               child: const Text('お休み',
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: AppColors.error,
+                      fontWeight: FontWeight.w700)),
+            ),
+          // お迎えの時刻が未設定（自動グループ分けでは空きのある車に入れた児童）
+          if (isPickup && _stopTimeOf(stop) == null)
+            Container(
+              key: ValueKey('${route.id}_stop_${index}_untimed'),
+              margin: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: const Text('時刻未設定',
                   style: TextStyle(
                       fontSize: 11,
                       color: AppColors.error,
