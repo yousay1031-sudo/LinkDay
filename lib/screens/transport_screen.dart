@@ -1718,8 +1718,71 @@ class _TransportScreenState extends State<TransportScreen>
   // ── 車両カード ───────────────────────────────────────────────
 
   Widget _buildRouteCard(TransportVehicleRoute route) {
+    // だれも乗っていないお迎えの車は、名前と「0名」だけの 1 行に畳む（2026-12-04）。
+    // 移す先としては今までどおり選べる（「移す」の一覧はルートから作る）
+    if (route.transportType == TransportType.pickup && route.stops.isEmpty) {
+      return _buildEmptyRouteRow(route);
+    }
     return PressableScale(
       child: _buildRouteCardBody(route),
+    );
+  }
+
+  /// だれも乗っていない車の 1 行（停留所の枠と最適化などのボタンは出さない）。
+  /// 削除だけはメニューから（戻し方の手順で、2 便からのルートを消すため）
+  Widget _buildEmptyRouteRow(TransportVehicleRoute route) {
+    return Card(
+      key: ValueKey('${route.id}_empty'),
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.cardBorderRadius),
+          side: const BorderSide(color: AppColors.divider)),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 16),
+        child: Row(
+          children: [
+            const Icon(Icons.directions_car_outlined,
+                size: 18, color: AppColors.onSurfaceVariant),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                route.vehicleName,
+                key: ValueKey('${route.id}_title'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.onSurfaceVariant),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text('0名',
+                key: ValueKey('${route.id}_emptyCount'),
+                style: const TextStyle(
+                    fontSize: 13, color: AppColors.onSurfaceVariant)),
+            const Spacer(),
+            PopupMenuButton<String>(
+              key: ValueKey('${route.id}_menu'),
+              tooltip: '${route.vehicleName}のメニュー',
+              icon: const Icon(Icons.more_vert,
+                  color: AppColors.onSurfaceVariant),
+              onSelected: (v) => _onCardMenuSelected(v, route),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                    value: 'delete',
+                    child: Row(children: [
+                      Icon(Icons.delete_outline,
+                          size: 18, color: AppColors.error),
+                      SizedBox(width: 8),
+                      Text('削除', style: TextStyle(color: AppColors.error)),
+                    ])),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
