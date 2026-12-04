@@ -101,4 +101,40 @@ void main() {
       await FakeBackend.detach();
     });
   });
+
+  testWidgets('設定画面: 「待ち時間が長すぎる児童は乗せない」は最初は切。説明の 1 行。押して保存', (t) async {
+    await t.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      await FakeBackend.attachWithStaff();
+    });
+    expect(AppSettings().dropLongWaitTrips, isFalse);
+    expect(AppSettings.fromFirestore(const {'facilityName': 'x'}).dropLongWaitTrips, isFalse);
+    await t.binding.setSurfaceSize(const Size(390, 4000));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await t.pump(const Duration(milliseconds: 500));
+    final sw = find.byKey(const Key('settingsTripDropLongWait'));
+    expect(t.widget<SwitchListTile>(sw).value, isFalse);
+    expect(t.getSize(sw).height, greaterThanOrEqualTo(48));
+    expect((t.widget<Text>(find.byKey(const Key('settingsTripHelp_dropLongWait'))).data ?? '')
+        .contains('乗れていない児童'), isTrue);
+    await t.ensureVisible(sw);
+    await t.runAsync(() async {
+      await t.tap(sw);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await t.pump(const Duration(milliseconds: 100));
+    expect(t.widget<SwitchListTile>(sw).value, isTrue);
+    final stored = await t.runAsync(() async => (await FacilityContext.instance
+            .col(FsPaths.settings)
+            .doc(FsPaths.settingsDocId)
+            .get())
+        .data());
+    expect(stored!['dropLongWaitTrips'], isTrue);
+    await t.pumpWidget(const SizedBox.shrink());
+    await t.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await FakeBackend.detach();
+    });
+  });
 }

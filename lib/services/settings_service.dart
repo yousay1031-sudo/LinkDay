@@ -202,6 +202,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, '事業所情報');
     debugPrint('[SettingsService] facility updated: $name');
@@ -238,6 +239,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, '車両');
     debugPrint('[SettingsService] vehicles updated: count=$count');
@@ -273,6 +275,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, '運営時間');
     debugPrint('[SettingsService] operating hours updated');
@@ -305,6 +308,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, '事業所の位置');
     debugPrint('[SettingsService] geocode saved: $lat, $lng');
@@ -339,6 +343,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, 'LINE応募の受付時間');
     debugPrint('[SettingsService] slotTtlHours updated: ${updated.slotTtlHours}');
@@ -381,6 +386,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, '管理者 LINE userId');
     // 生の userId はログに出さない（設定有無のみ）
@@ -428,6 +434,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, '空き枠通知');
     debugPrint('[SettingsService] vacancy notice updated: deadline=$safeDeadline');
@@ -459,6 +466,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, '業務日誌の内容の選択肢');
   }
@@ -489,6 +497,7 @@ class SettingsService extends ChangeNotifier {
       maxWaitMinutes: current.maxWaitMinutes,
       vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
       maxTripsPerVehicle: current.maxTripsPerVehicle,
+      dropLongWaitTrips: current.dropLongWaitTrips,
     );
     await _save(updated, '帰りのお送り');
   }
@@ -499,6 +508,7 @@ class SettingsService extends ChangeNotifier {
     int? maxWaitMinutes,
     int? vehicleTurnaroundMinutes,
     int? maxTripsPerVehicle,
+    bool? dropLongWaitTrips,
   }) async {
     final current = getSettings();
     final d = current.toFirestoreData();
@@ -510,6 +520,7 @@ class SettingsService extends ChangeNotifier {
       if (vehicleTurnaroundMinutes != null)
         'vehicleTurnaroundMinutes': vehicleTurnaroundMinutes,
       if (maxTripsPerVehicle != null) 'maxTripsPerVehicle': maxTripsPerVehicle,
+      if (dropLongWaitTrips != null) 'dropLongWaitTrips': dropLongWaitTrips,
     });
     await _save(updated, 'お迎えの便');
   }

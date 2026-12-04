@@ -87,14 +87,20 @@ class AppSettings {
   /// 同じ便にまとめる時刻の幅（分）。いちばん早い児童の時刻から、この幅に収まる児童を 1 つの便の候補にする
   int tripWindowMinutes;
 
-  /// 着いてから待たせてよい時間（分）。1 台の最初の児童の時刻から最後の児童の時刻までが、これを超えたら印を出す
+  /// 着いてから待たせてよい時間（分）。1 台の最初の児童の時刻から最後の児童の時刻までが、
+  /// または児童の時刻から車が出られる時刻までが、これを超えたら印を出す
   int maxWaitMinutes;
 
-  /// 車が戻ってから次に出られるまでの時間（分）。前の便の候補のいちばん早い時刻から数える
+  /// 車が戻ってから次に出られるまでの時間（分）。その車が前の便で出た時刻（便の候補の時刻と、
+  /// その車に乗る児童のいちばん早い時刻の、遅いほう）から数える（2026-12-04）
   int vehicleTurnaroundMinutes;
 
   /// 車 1 台あたりの便の上限
   int maxTripsPerVehicle;
+
+  /// 次の便に回した児童の待ち時間（車が出られる時刻 − 児童の時刻）が [maxWaitMinutes] を
+  /// 超えるとき、乗せずに「乗れていない児童」に入れるか（2026-12-04。既定は入れずに印を出す）
+  bool dropLongWaitTrips;
 
   static const int defaultTripWindowMinutes = 20;
   static const int defaultMaxWaitMinutes = 15;
@@ -139,6 +145,7 @@ class AppSettings {
     int? maxWaitMinutes,
     int? vehicleTurnaroundMinutes,
     int? maxTripsPerVehicle,
+    this.dropLongWaitTrips = false,
   })  : tripWindowMinutes =
             clampTo(tripWindowMinutes, tripWindowRange, defaultTripWindowMinutes),
         maxWaitMinutes = clampTo(maxWaitMinutes, maxWaitRange, defaultMaxWaitMinutes),
@@ -195,6 +202,7 @@ class AppSettings {
       maxWaitMinutes: maxWaitMinutes,
       vehicleTurnaroundMinutes: vehicleTurnaroundMinutes,
       maxTripsPerVehicle: maxTripsPerVehicle,
+      dropLongWaitTrips: dropLongWaitTrips,
     );
   }
 
@@ -339,6 +347,7 @@ class AppSettings {
         'maxWaitMinutes': maxWaitMinutes,
         'vehicleTurnaroundMinutes': vehicleTurnaroundMinutes,
         'maxTripsPerVehicle': maxTripsPerVehicle,
+        'dropLongWaitTrips': dropLongWaitTrips,
       };
 
   factory AppSettings.fromFirestore(Map<String, dynamic> d) {
@@ -375,6 +384,8 @@ class AppSettings {
       maxWaitMinutes: _intOrNull(d['maxWaitMinutes']),
       vehicleTurnaroundMinutes: _intOrNull(d['vehicleTurnaroundMinutes']),
       maxTripsPerVehicle: _intOrNull(d['maxTripsPerVehicle']),
+      // 項目の無い設定（2026-12-04 より前）は「入れずに印を出す」
+      dropLongWaitTrips: d['dropLongWaitTrips'] == true,
     );
   }
 

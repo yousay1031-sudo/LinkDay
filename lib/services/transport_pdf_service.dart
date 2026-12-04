@@ -230,7 +230,17 @@ class TransportPdfService {
         for (final s in r.stops)
           if (ClockTime.toMinutes(stopTime(s, pickupTimes)) case final m?) m
     ]);
-    return range == null ? '$trip便' : '$trip便　$range';
+    // 戻ってから出るので児童の時刻より遅れる車（2026-12-04）
+    final late = <int>{
+      for (final r in routes)
+        if (PickupPlan.departureOf(r,
+                timeOf: (s) => stopTime(s, pickupTimes), maxWaitMinutes: 0)
+            case final d?)
+          d.departure
+    }.toList()
+      ..sort();
+    final dep = late.isEmpty ? '' : '　出られるのは${late.map(ClockTime.format).join('・')}ごろ';
+    return range == null ? '$trip便$dep' : '$trip便　$range$dep';
   }
 
   static pw.Widget _sectionHeader(String title, pw.TextStyle style) {

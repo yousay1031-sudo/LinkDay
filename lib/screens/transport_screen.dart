@@ -548,7 +548,8 @@ class _TransportScreenState extends State<TransportScreen>
       _showSnack(
         '${type == TransportType.pickup ? 'お迎え' : 'お送り'}を自動グループ分けしました'
         '（$n名 → ${type == TransportType.pickup ? _tripSummary(routes) : '${routes.length}台'}）'
-        '${type == TransportType.pickup && _notRiding().isNotEmpty ? '。乗れていない児童 ${_notRiding().length}名' : ''}',
+        '${type == TransportType.pickup && _notRiding().isNotEmpty ? '。乗れていない児童 ${_notRiding().length}名' : ''}'
+        '${type == TransportType.pickup && _longWaits().isNotEmpty ? '。待たせる児童 ${_longWaits().length}名' : ''}',
       );
     } catch (e) {
       setState(() => _isLoading = false);
@@ -815,6 +816,16 @@ class _TransportScreenState extends State<TransportScreen>
       maxWaitMinutes: SettingsService.instance.getSettings().maxWaitMinutes,
       useTravel: (_jsApiKey ?? '').isNotEmpty);
 
+  /// 車が出られる時刻と、児童の待ち時間（遅れる車だけ。2026-12-04）
+  RouteDeparture? _departureOf(TransportVehicleRoute r) => PickupPlan.departureOf(r,
+      timeOf: _stopTimeOf,
+      maxWaitMinutes: SettingsService.instance.getSettings().maxWaitMinutes);
+
+  /// 待たせてよい時間を超えて待たせる児童（児童 ID → 待ち時間。お迎えのルート全体）
+  Map<String, int> _longWaits() => {
+        for (final r in _pickupRoutes) ...?_departureOf(r)?.tooLong,
+      };
+
   /// 「2便・のべ 3台」（1 便だけなら「2台」）
   String _tripSummary(List<TransportVehicleRoute> routes) {
     final used = [for (final r in routes) if (r.stops.isNotEmpty) r];
@@ -919,6 +930,7 @@ class _TransportScreenState extends State<TransportScreen>
           _buildDateNav(),
           if (!_initialLoading) _buildShortageBanner(),
           if (!_initialLoading) _buildNotRidingBanner(),
+          if (!_initialLoading) _buildLongWaitBanner(),
           // 帰りのお送りを行わない事業所: タブを出さず、お迎えだけ
           if (_dropoff) _buildTabBar() else _buildPickupHeader(),
           // 操作中（最適化・グループ分け等）の細い進行バー。初回読込は骨格が担当
@@ -1330,6 +1342,12 @@ class _TransportScreenState extends State<TransportScreen>
         0,
         (n, r) =>
             n + RouteLoad.of(r, absentIds: absent, noPickupIds: noPickup).riding);
+    // 戻ってから出るので、児童の時刻より遅れる車（「出られるのは16:50ごろ」）
+    final late = <int>{
+      for (final r in inTrip)
+        if (_departureOf(r) case final d?) d.departure
+    }.toList()
+      ..sort();
     return Container(
       key: ValueKey('transportTrip_$trip'),
       width: double.infinity,
@@ -1355,6 +1373,13 @@ class _TransportScreenState extends State<TransportScreen>
           Text('$riding名',
               key: ValueKey('transportTripCount_$trip'),
               style: const TextStyle(fontSize: 13)),
+          if (late.isNotEmpty)
+            Text('出られるのは${late.map(ClockTime.format).join('・')}ごろ',
+                key: ValueKey('transportTripDeparture_$trip'),
+                style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.error)),
         ],
       ),
     );
@@ -1802,6 +1827,16 @@ class _TransportScreenState extends State<TransportScreen>
                         child: _buildBadge(
                             _routeTimeRange(route)!, AppColors.primary),
                       ),
+                    // 戻ってから出るので児童の時刻より遅れる（出られる時刻と、待たせすぎの人数）
+                    if (_departureOf(route) case final dep?) ...[
+                      KeyedSubtree(
+                        key: ValueKey('${route.id}_departure'),
+                        child: _buildBadge(dep.label, AppColors.error),
+                      ),
+                      if (dep.badge != null)
+                        _buildStrongBadge(dep.badge!,
+                            key: ValueKey('${route.id}_longWait')),
+                    ],
                     // 定員を超えているときは「満員」ではなく、超えた人数を強い色で出す
                     // お休みの児童がルートに残っていれば、その人数（乗る人数には入れない）
                     if (load.absent > 0)
@@ -1987,6 +2022,37 @@ class _TransportScreenState extends State<TransportScreen>
               'お迎え：乗れていない児童 ${list.length}名（${list.map((c) => c.name).join('、')}）。'
               '便を足して移すか、設定の「お迎えの便」を見直してください',
               key: const Key('transportNotRidingText'),
+              style: const TextStyle(
+                  color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 待たせてよい時間を超えて待たせる児童（画面の上。2026-12-04）
+  Widget _buildLongWaitBanner() {
+    final waits = _longWaits();
+    if (waits.isEmpty) return const SizedBox.shrink();
+    final most = waits.values.reduce((a, b) => a > b ? a : b);
+    final maxWait = SettingsService.instance.getSettings().maxWaitMinutes;
+    return Container(
+      key: const Key('transportLongWait'),
+      width: double.infinity,
+      color: AppColors.error,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.schedule, color: Colors.white, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'お迎え：待たせる児童 ${waits.length}名（最大$most分）。'
+              '車が戻ってから出られる時刻が、お迎えの時刻より「待たせてよい時間」（$maxWait分）を超えて遅れます。'
+              '便・車を移すか、設定の「お迎えの便」を見直してください',
+              key: const Key('transportLongWaitText'),
               style: const TextStyle(
                   color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
             ),
@@ -2186,6 +2252,22 @@ class _TransportScreenState extends State<TransportScreen>
               ),
               child: const Text('時刻未設定',
                   style: TextStyle(
+                      fontSize: 11,
+                      color: AppColors.error,
+                      fontWeight: FontWeight.w700)),
+            ),
+          // 車が出られる時刻まで、待たせてよい時間を超えて待たせる（2026-12-04）
+          if (isPickup && _departureOf(route)?.tooLong[stop.customerId] != null)
+            Container(
+              key: ValueKey('${route.id}_stop_${index}_wait'),
+              margin: const EdgeInsets.only(right: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: AppColors.error.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text('${_departureOf(route)!.tooLong[stop.customerId]}分待ち',
+                  style: const TextStyle(
                       fontSize: 11,
                       color: AppColors.error,
                       fontWeight: FontWeight.w700)),

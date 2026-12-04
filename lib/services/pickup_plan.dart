@@ -116,6 +116,27 @@ class PickupPlan {
         orderMismatch: order, waitTooLong: wait, spanMinutes: span, travel: travel);
   }
 
+  /// 車が出られる時刻と、児童の待ち時間（2026-12-04）。
+  /// 自動グループ分けが入れた [TransportVehicleRoute.departureTime] が、ルートの児童の時刻より
+  /// 遅いときだけ返す（遅れなければ null）。待ち時間 = 出られる時刻 − 児童の時刻。
+  /// お送りのルート・出られる時刻の無いルート（手で作った・今までのルート）は null。
+  static RouteDeparture? departureOf(
+    TransportVehicleRoute route, {
+    required String? Function(TransportStop s) timeOf,
+    required int maxWaitMinutes,
+  }) {
+    if (route.transportType != TransportType.pickup) return null;
+    final dep = ClockTime.toMinutes(route.departureTime);
+    if (dep == null) return null;
+    final waits = <String, int>{};
+    for (final s in route.stops) {
+      final t = ClockTime.toMinutes(timeOf(s));
+      if (t != null && dep > t) waits[s.customerId] = dep - t;
+    }
+    if (waits.isEmpty) return null;
+    return RouteDeparture(departure: dep, waits: waits, maxWaitMinutes: maxWaitMinutes);
+  }
+
   /// 停留所の表示（「自宅　住所」。呼び名が無ければ住所だけ）
   static String stopPlaceText(TransportStop s) {
     final label = s.locationLabel?.trim() ?? '';
@@ -158,4 +179,37 @@ class RouteTiming {
               '待たせてよい時間（$maxWaitMinutes分）を超えます。',
         '並べ替えか、便・車の移動で直してください（自動では並べ替えません）。',
       ].join();
+}
+
+/// 車が出られる時刻と、児童の待ち時間（[PickupPlan.departureOf]）
+class RouteDeparture {
+  /// 車が出られる時刻（分）
+  final int departure;
+
+  /// 児童 ID → 待ち時間（分。出られる時刻が児童の時刻より遅い児童だけ）
+  final Map<String, int> waits;
+
+  final int maxWaitMinutes;
+
+  const RouteDeparture({
+    required this.departure,
+    required this.waits,
+    required this.maxWaitMinutes,
+  });
+
+  /// 「出られるのは16:50ごろ」
+  String get label => '出られるのは${ClockTime.format(departure)}ごろ';
+
+  /// 待たせてよい時間を超えて待たせる児童（児童 ID → 待ち時間）
+  Map<String, int> get tooLong => {
+        for (final e in waits.entries)
+          if (e.value > maxWaitMinutes) e.key: e.value,
+      };
+
+  /// 車の見出しの印（「待たせる 4名（最大35分）」。超えなければ null）
+  String? get badge {
+    final t = tooLong;
+    if (t.isEmpty) return null;
+    return '待たせる ${t.length}名（最大${t.values.reduce((a, b) => a > b ? a : b)}分）';
+  }
 }

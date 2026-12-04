@@ -42,6 +42,8 @@ final Map<String, dynamic> _nonDefault = {
   'maxWaitMinutes': 10,
   'vehicleTurnaroundMinutes': 60,
   'maxTripsPerVehicle': 3,
+  // 2026-12-04: 待ち時間が長すぎる児童は乗せない（既定は false）
+  'dropLongWaitTrips': true,
 };
 
 void main() {
@@ -83,12 +85,14 @@ void main() {
       () => svc.updateVacancyNotice(deadline: '12:00', template: '別の文面'),
     ),
     'お迎えの便': (
-      {'tripWindowMinutes', 'maxWaitMinutes', 'vehicleTurnaroundMinutes', 'maxTripsPerVehicle'},
+      {'tripWindowMinutes', 'maxWaitMinutes', 'vehicleTurnaroundMinutes', 'maxTripsPerVehicle',
+        'dropLongWaitTrips'},
       () => svc.updatePickupTrips(
           tripWindowMinutes: 25,
           maxWaitMinutes: 20,
           vehicleTurnaroundMinutes: 45,
-          maxTripsPerVehicle: 2),
+          maxTripsPerVehicle: 2,
+          dropLongWaitTrips: false),
     ),
     '業務日誌の選択肢': (
       {'journalActivityOptions'},

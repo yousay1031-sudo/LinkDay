@@ -473,6 +473,8 @@ class TransportPlanService extends ChangeNotifier {
         windowMinutes: settings.tripWindowMinutes,
         turnaroundMinutes: settings.vehicleTurnaroundMinutes,
         maxTrips: settings.maxTripsPerVehicle,
+        maxWaitMinutes: settings.maxWaitMinutes,
+        dropLongWait: settings.dropLongWaitTrips,
       );
       final out = <TransportVehicleRoute>[];
       for (final pr in plan.routes) {
@@ -486,7 +488,9 @@ class TransportPlanService extends ChangeNotifier {
           return pos[a]!.compareTo(pos[b]!);
         });
         out.add(routeOf(pr.vehicle, pr.trip,
-            [for (var j = 0; j < members.length; j++) stopOf(customers[members[j]], j)]));
+            [for (var j = 0; j < members.length; j++) stopOf(customers[members[j]], j)])
+          // 車が出られる時刻（画面で「出られるのは16:50ごろ」と待ち時間を出す）
+          ..departureTime = pr.departure == null ? null : ClockTime.format(pr.departure!));
       }
       // どの車にも 1 便のルートを置く（空でも）
       for (var v = 0; v < vehicleCount; v++) {
@@ -1209,10 +1213,14 @@ class TransportPlanService extends ChangeNotifier {
   /// 2. 候補ごとに、その時刻に出られる車だけで [assignVehicles] の振り分けをする
   ///    （同じお迎え先は同じ車、方角の順に連続したかたまり、定員は超えない）。
   ///    乗る人数に足りるだけの車を使い（定員の大きい車から）、残りの車はあとの便に残す。
-  ///    車は、前の便の候補のいちばん早い時刻から [turnaroundMinutes] たてば次の便に使える。
+  ///    車が出る時刻は、便の候補の時刻と、その車に乗る児童のいちばん早い時刻の遅いほう
+  ///    （[PlannedTrip.departure]）。その時刻から [turnaroundMinutes] たてば次の便に使える
+  ///    （2026-12-04。以前は便の候補の時刻から数えていて、児童の遅い車が早く戻る扱いになっていた）。
   ///    [maxTrips] を超えては使わない。便の番号は出発の順（どの車も同じ便には 1 回だけ）
   /// 3. 席が足りなければ、時刻の遅い児童から（同じお迎え先の組はなるべく分けずに）
-  ///    次に車が出られる便に回す。どの便にも乗れない児童は [TripPlan.notRiding]
+  ///    次に車が出られる便に回す。どの便にも乗れない児童は [TripPlan.notRiding]。
+  ///    [dropLongWait] のときは、回した先で [maxWaitMinutes] を超えて待たせる児童も乗せない
+  ///    （[TripPlan.notRiding] と [TripPlan.longWait]）。既定は乗せる（画面で印を出す）
   /// 4. 時刻の無い児童は便の候補に入れず、空きのある便の車に [assignVehicles] の
   ///    決め方で入れる（[TripPlan.untimed]）。空きが無ければ [TripPlan.notRiding]
   /// 同じ入力なら同じ結果（入力の並びにもよらない）。
@@ -1227,12 +1235,15 @@ class TransportPlanService extends ChangeNotifier {
     required int windowMinutes,
     required int turnaroundMinutes,
     required int maxTrips,
+    int? maxWaitMinutes,
+    bool dropLongWait = false,
   }) {
     final n = ids.length;
     final vc = capacities.length;
     final caps = [for (final c in capacities) c < 0 ? 0 : c];
     final routes = <PlannedTrip>[];
     final notRiding = <int>[];
+    final longWait = <int>[];
     final untimed = <int>[for (var i = 0; i < n; i++) if (i >= times.length || times[i] == null) i];
     if (vc == 0) {
       return TripPlan(routes, [for (var i = 0; i < n; i++) i]..sort((a, b) => ids[a].compareTo(ids[b])), untimed);
@@ -1279,6 +1290,16 @@ class TransportPlanService extends ChangeNotifier {
       final c = queue.removeAt(0);
       final members = [...c.members]..sort(byTime);
       final t = c.start;
+      // 回した先で待ち時間が長すぎる児童は、選んでいれば乗せない（「乗れていない児童」）
+      if (dropLongWait && maxWaitMinutes != null) {
+        final tooLong = [for (final i in members) if (t - timeOf(i) > maxWaitMinutes) i];
+        if (tooLong.isNotEmpty) {
+          longWait.addAll(tooLong);
+          notRiding.addAll(tooLong);
+          members.removeWhere(tooLong.contains);
+          if (members.isEmpty) continue;
+        }
+      }
       final avail = [
         for (var v = 0; v < vc; v++)
           if (tripsUsed[v] < maxTrips && (nextFree[v] == null || nextFree[v]! <= t)) v
@@ -1359,10 +1380,14 @@ class TransportPlanService extends ChangeNotifier {
       for (var k = 0; k < use.length; k++) {
         if (idx[k].isEmpty) continue;
         final v = use[k];
+        final kids = [for (final j in idx[k]) riders[j]];
+        // 車が出る時刻: 便の候補の時刻と、乗る児童のいちばん早い時刻の遅いほう。
+        // 次の便に出られるのは、そこから戻るまでの時間がたってから
+        final out = math.max(t, kids.map(timeOf).reduce(math.min));
         tripsUsed[v]++;
-        nextFree[v] = t + turnaroundMinutes;
+        nextFree[v] = out + turnaroundMinutes;
         dep.add(routes.length);
-        routes.add(PlannedTrip(v, tripNo, t, [for (final j in idx[k]) riders[j]]));
+        routes.add(PlannedTrip(v, tripNo, out, kids));
       }
       departures.add((t, dep));
       if (rest.isNotEmpty) {
@@ -1427,7 +1452,8 @@ class TransportPlanService extends ChangeNotifier {
     }
     notRiding.sort((a, b) => ids[a].compareTo(ids[b]));
     untimed.sort((a, b) => ids[a].compareTo(ids[b]));
-    return TripPlan(routes, notRiding, untimed);
+    longWait.sort((a, b) => ids[a].compareTo(ids[b]));
+    return TripPlan(routes, notRiding, untimed, longWait);
   }
 
   /// 人数を定員の比で分ける（端数は大きい順。合計は [total]）
@@ -1584,7 +1610,7 @@ class _TripCand {
   _TripCand(this.start, this.members);
 }
 
-/// 便の振り分けの 1 台分（車の番号・便の番号・出発の時刻（分。時刻の無い便は null）・児童の番号）
+/// 便の振り分けの 1 台分（車の番号・便の番号・車が出る時刻（分。時刻の無い便は null）・児童の番号）
 class PlannedTrip {
   final int vehicle;
   final int trip;
@@ -1604,5 +1630,8 @@ class TripPlan {
   /// 時刻の無い児童（便の候補に入れず、空きのある便の車に入れた。乗れなければ [notRiding] にも入る）
   final List<int> untimed;
 
-  TripPlan(this.routes, this.notRiding, this.untimed);
+  /// 回した先で待ち時間が長すぎるので乗せなかった児童（[notRiding] にも入る。2026-12-04）
+  final List<int> longWait;
+
+  TripPlan(this.routes, this.notRiding, this.untimed, [this.longWait = const []]);
 }

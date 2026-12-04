@@ -144,6 +144,10 @@ class TransportVehicleRoute {
 
   String? note;
 
+  /// お迎えで、この車が出られる時刻（"16:50"。2026-12-04 追加）。自動グループ分けが入れる。
+  /// 前の便から戻って出られる時刻か、乗る児童のいちばん早い時刻。無ければ null（手で作ったルート・今までのルート）
+  String? departureTime;
+
   TransportVehicleRoute({
     String? id,
     required this.vehicleName,
@@ -158,6 +162,7 @@ class TransportVehicleRoute {
     this.totalDurationSeconds,
     this.optimizedAt,
     this.note,
+    this.departureTime,
   })  : id = id ?? const Uuid().v4(),
         stops = stops ?? [];
 
@@ -210,6 +215,7 @@ class TransportVehicleRoute {
         'totalDurationSeconds': totalDurationSeconds,
         'optimizedAt': optimizedAt == null ? null : Timestamp.fromDate(optimizedAt!),
         'note': note,
+        'departureTime': departureTime,
       };
 
   factory TransportVehicleRoute.fromFirestore(Map<String, dynamic> d) =>
@@ -236,6 +242,7 @@ class TransportVehicleRoute {
             : null,
         optimizedAt: readTimestamp(d['optimizedAt']),
         note: readString(d['note']),
+        departureTime: readString(d['departureTime']),
       );
 }
 

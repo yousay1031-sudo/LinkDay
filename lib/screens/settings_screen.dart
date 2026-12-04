@@ -1023,7 +1023,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _tripNumberRow(
                 id: 'maxWait',
                 title: '着いてから待たせてよい時間',
-                help: '1 台の最初の児童から最後の児童までの時刻の差がこれを超えると、車に印を出します',
+                help: '1 台の最初の児童から最後の児童まで、または児童の時刻から車が出られるまでがこれを超えると、印を出します',
                 value: s.maxWaitMinutes,
                 unit: '分',
                 range: AppSettings.maxWaitRange,
@@ -1033,7 +1033,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _tripNumberRow(
                 id: 'turnaround',
                 title: '車が戻ってから次に出られるまでの時間',
-                help: '前の便のいちばん早い時刻からこの時間がたつと、その車を次の便に使えます',
+                help: 'その車が前の便で出た時刻（乗る児童のいちばん早い時刻）からこの時間がたつと、次の便に使えます',
                 value: s.vehicleTurnaroundMinutes,
                 unit: '分',
                 range: AppSettings.turnaroundRange,
@@ -1049,6 +1049,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 range: AppSettings.maxTripsRange,
                 save: (v) => SettingsService.instance
                     .updatePickupTrips(maxTripsPerVehicle: v),
+              ),
+              // 次の便に回した児童の待ち時間が長すぎるとき（2026-12-04。最初は乗せて印を出す）
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: SwitchListTile(
+                  key: const Key('settingsTripDropLongWait'),
+                  contentPadding: EdgeInsets.zero,
+                  value: s.dropLongWaitTrips,
+                  title: const Text('待ち時間が長すぎる児童は乗せない',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                    '次の便に回した児童を「待たせてよい時間」を超えて待たせるとき、乗せずに'
+                    '「乗れていない児童」に出します（切っているときは乗せて、印を出します）',
+                    key: Key('settingsTripHelp_dropLongWait'),
+                    style: TextStyle(
+                        fontSize: 12, color: AppColors.onSurfaceVariant),
+                  ),
+                  onChanged: (v) async {
+                    final ok = await _saveWithStaff(() => SettingsService.instance
+                        .updatePickupTrips(dropLongWaitTrips: v));
+                    if (!ok || !mounted) return;
+                    _showSnack(
+                        v ? '待ち時間が長すぎる児童は乗せないようにしました' : '待ち時間が長くても乗せて、印を出すようにしました',
+                        AppColors.success);
+                  },
+                ),
               ),
             ],
           );
