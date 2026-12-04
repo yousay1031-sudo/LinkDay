@@ -959,13 +959,16 @@ class _EntryCard extends StatelessWidget {
       enabled: canPick,
       child: SizedBox(
         height: 48,
+        // 「お迎え先」（お迎えの時刻のボタン「お迎え 14:30」と見分ける。2026-12-04）
         child: iconButton(Key('nextDayPickup_${e.customerId}'),
-            Icons.place_outlined, 'お迎え', canPick ? onPickup : null, compact),
+            Icons.place_outlined, 'お迎え先', canPick ? onPickup : null, compact),
       ),
     );
-    // お迎えの時刻（「お迎えなし」の児童には出さない）。押して直す（押せる範囲 48）
+    // お迎えの時刻（「お迎えなし」の児童には出さない）。押して直す（押せる範囲 48）。
+    // 何の時刻か分かるように「お迎え 14:30」、未設定は「お迎え時刻 未設定」（2026-12-04）
     final canTime = editable && !absent && !busy && onPickupTime != null;
     final pt = pickupTime;
+    final ptLabel = pt.time == null ? 'お迎え時刻 未設定' : 'お迎え ${pt.time}';
     final Widget? pickupTimeButton = pickup.isNone
         ? null
         : Semantics(
@@ -976,7 +979,7 @@ class _EntryCard extends StatelessWidget {
             enabled: canTime,
             child: SizedBox(
               height: 48,
-              child: OutlinedButton.icon(
+              child: OutlinedButton(
                 key: Key('nextDayPickupTime_${e.customerId}'),
                 onPressed: canTime ? onPickupTime : null,
                 style: OutlinedButton.styleFrom(
@@ -984,8 +987,7 @@ class _EntryCard extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   foregroundColor: pt.time == null ? AppColors.error : null,
                 ),
-                icon: const Icon(Icons.alarm, size: 16),
-                label: _oneLine(pt.time ?? '時刻'),
+                child: _oneLine(ptLabel),
               ),
             ),
           );
@@ -1076,7 +1078,7 @@ class _EntryCard extends StatelessWidget {
                   disabledBackgroundColor: color.withValues(alpha: 0.5),
                   disabledForegroundColor: Colors.white,
                   minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
                 ),
                 child: _oneLine(label),
               )
@@ -1085,7 +1087,7 @@ class _EntryCard extends StatelessWidget {
                 onPressed: editable && !busy ? onPressed : null,
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
                 ),
                 child: _oneLine(label),
               ),
@@ -1100,22 +1102,23 @@ class _EntryCard extends StatelessWidget {
     // お休みの児童・表示だけの日は押せない（押せない見た目になる）
     final timeEnabled = editable && !absent && !busy;
     // container: 読み上げで独立したボタンにする（カード全体をこのボタンにしない）
+    // 「利用時間」（お迎えの時刻と見分ける。2026-12-04）。狭いカードでも時計の印を残す
+    // （押せるとひと目で分かるように）。文字が 4 字になったので、狭いカードでは幅を広げる
     Widget timeButtonOf(bool compact) => Semantics(
       container: true,
-      label: '${e.customerName}さんの時間を変える',
+      label: '${e.customerName}さんの利用時間を変える',
       button: true,
       excludeSemantics: true,
       enabled: timeEnabled,
       child: SizedBox(
         height: 48,
-        // 時間のボタンは、狭いカードでも時計の印を残す（押せるとひと目で分かるように）
         child: iconButton(Key('nextDayTimeBtn_${e.customerId}'),
-            Icons.schedule, '時間', timeEnabled ? onTime : null, false),
+            Icons.schedule, '利用時間', timeEnabled ? onTime : null, false),
       ),
     );
     final buttons = horizontal
         ? Row(mainAxisSize: MainAxisSize.min, children: [
-            SizedBox(width: 80, child: timeButtonOf(false)),
+            SizedBox(width: 92, child: timeButtonOf(false)),
             const SizedBox(width: 6),
             SizedBox(width: 84, child: use),
             const SizedBox(width: 6),
@@ -1126,13 +1129,14 @@ class _EntryCard extends StatelessWidget {
         : LayoutBuilder(builder: (context, box) {
             final compact = box.maxWidth < 360;
             return Row(children: [
-              Expanded(flex: compact ? 7 : 6, child: timeButtonOf(compact)),
+              // 狭いカードでは「利用時間」（時計の印つき）に幅を回す（文字を 0.8 倍より小さくしない）
+              Expanded(flex: compact ? 18 : 8, child: timeButtonOf(compact)),
               const SizedBox(width: 4),
-              Expanded(flex: compact ? 6 : 7, child: pickupButtonOf(compact)),
+              Expanded(flex: compact ? 12 : 8, child: pickupButtonOf(compact)),
               const SizedBox(width: 4),
-              Expanded(flex: 7, child: use),
+              Expanded(flex: compact ? 13 : 7, child: use),
               const SizedBox(width: 4),
-              Expanded(flex: 6, child: off),
+              Expanded(flex: compact ? 10 : 6, child: off),
             ]);
           });
 
@@ -1155,10 +1159,11 @@ class _EntryCard extends StatelessWidget {
                     Expanded(child: tail),
                     const SizedBox(width: 8),
                     if (pickupTimeButton != null) ...[
-                      SizedBox(width: 84, child: pickupTimeButton),
+                      SizedBox(width: 132, child: pickupTimeButton),
                       const SizedBox(width: 6),
                     ],
-                    SizedBox(width: 92, child: pickupButtonOf(false)),
+                    // 「お迎え先」は印を外して、お迎え先の文字の幅を残す（2026-12-04）
+                    SizedBox(width: 80, child: pickupButtonOf(true)),
                   ]),
                 ],
               )
@@ -1170,7 +1175,7 @@ class _EntryCard extends StatelessWidget {
                     Row(children: [
                       Expanded(child: head),
                       const SizedBox(width: 6),
-                      SizedBox(width: 84, child: pickupTimeButton),
+                      SizedBox(width: 132, child: pickupTimeButton),
                     ])
                   else
                     head,

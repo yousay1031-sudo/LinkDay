@@ -112,7 +112,7 @@ void main() {
           reason: 'お迎えなしの児童には時刻を出さない');
       final btn = find.byKey(const Key('nextDayPickupTime_c1'));
       expect(t.getSize(btn).height, greaterThanOrEqualTo(48));
-      expect(find.descendant(of: btn, matching: find.text('時刻')), findsOneWidget,
+      expect(find.descendant(of: btn, matching: find.text('お迎え時刻 未設定')), findsOneWidget,
           reason: '未設定');
       await t.tap(btn);
       await t.pumpAndSettle();
@@ -136,7 +136,7 @@ void main() {
       expect(entryOf(wed, 'c3').pickupTimeSource, PickupTimeSource.group);
       expect(entryOf(wed, 'c2').pickupTime, '16:00', reason: '上書きしない');
       expect(entryOf(wed, 'c4').pickupTime, isNull);
-      expect(find.descendant(of: btn, matching: find.text('15:10')), findsOneWidget);
+      expect(find.descendant(of: btn, matching: find.text('お迎え 15:10')), findsOneWidget);
       expect(t.takeException(), isNull);
     });
 
@@ -177,6 +177,21 @@ void main() {
         final place = t.getRect(find.byKey(const Key('nextDayTransport_c1')));
         for (final r in rects) {
           expect(place.overlaps(r), isFalse, reason: 'お迎え先の文字とボタン');
+        }
+        // 2026-12-04: 何の時刻か分かる文字。入りきらないときも 0.8 倍より小さくしない
+        for (final (key, label) in const [
+          ('nextDayPickupTime_c1', 'お迎え 14:40'),
+          ('nextDayPickupTime_c2', 'お迎え時刻 未設定'),
+          ('nextDayTimeBtn_c1', '利用時間'),
+          ('nextDayPickup_c1', 'お迎え先'),
+          ('nextDayUse_c1', '利用する'),
+          ('nextDayAbsent_c1', 'お休み'),
+        ]) {
+          final text = find.descendant(of: find.byKey(Key(key)), matching: find.text(label));
+          expect(text, findsOneWidget, reason: '$key: $label');
+          final box = find.ancestor(of: text, matching: find.byType(FittedBox)).first;
+          expect(t.getSize(box).width / t.getSize(text).width, greaterThanOrEqualTo(0.8),
+              reason: '$key: $label の文字の大きさ');
         }
       });
     }

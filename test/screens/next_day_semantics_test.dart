@@ -94,7 +94,7 @@ void main() {
         .getSemantics(find.byKey(const Key('nextDayTimeBtn_c1')))
         .getSemanticsData();
     expect(btn.flagsCollection.isButton, isTrue);
-    expect(btn.label, '架空 一さんの時間を変える');
+    expect(btn.label, '架空 一さんの利用時間を変える');
     final card = t
         .getSemantics(find.byKey(const Key('nextDayCard_c1')))
         .getSemanticsData();
