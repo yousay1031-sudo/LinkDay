@@ -48,9 +48,9 @@ class NextDayBookingScreen extends StatefulWidget {
 
   /// 1 件の高さ（顧客管理と同じ詰め方。1 列: 横並び、複数列: 縦並び）
   /// カードの高さ。お迎え先の行と車の行（狭いときは 2 行）が入る高さ。
-  /// 1 列ではお迎え先のボタン（押せる範囲 48）を 2 段目に置く
+  /// 1 列ではボタンを 3 段目にまとめる（利用時間・お迎えの時刻・お迎え先。2026-12-04 に 132 → 152）
   /// 複数列では名前の行の右にお迎えの時刻のボタン（押せる範囲 48）を置く（2026-12-02）
-  static double cardExtent(int cols) => cols == 1 ? 132 : 172;
+  static double cardExtent(int cols) => cols == 1 ? 152 : 172;
 
   @override
   State<NextDayBookingScreen> createState() => _NextDayBookingScreenState();
@@ -1117,9 +1117,8 @@ class _EntryCard extends StatelessWidget {
       ),
     );
     final buttons = horizontal
+        // 1 列: 名前の行の右は「利用する」「お休み」だけ（名前の幅を残す。2026-12-04）
         ? Row(mainAxisSize: MainAxisSize.min, children: [
-            SizedBox(width: 92, child: timeButtonOf(false)),
-            const SizedBox(width: 6),
             SizedBox(width: 84, child: use),
             const SizedBox(width: 6),
             SizedBox(width: 76, child: off),
@@ -1154,16 +1153,20 @@ class _EntryCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     buttons,
                   ]),
-                  // 2 段目: お迎え先と車（左）・お迎え先のボタン（右）
+                  // 2 段目: お迎え先と車（幅いっぱい）
+                  tail,
+                  const Spacer(),
+                  // 3 段目: 利用時間・お迎えの時刻・お迎え先のボタン（2026-12-04。ボタンの文字が
+                  // 長くなったので、名前とお迎え先の文字の幅を残すために段を分けた）
                   Row(children: [
-                    Expanded(child: tail),
-                    const SizedBox(width: 8),
-                    if (pickupTimeButton != null) ...[
-                      SizedBox(width: 132, child: pickupTimeButton),
-                      const SizedBox(width: 6),
-                    ],
-                    // 「お迎え先」は印を外して、お迎え先の文字の幅を残す（2026-12-04）
-                    SizedBox(width: 80, child: pickupButtonOf(true)),
+                    SizedBox(width: 96, child: timeButtonOf(false)),
+                    const SizedBox(width: 6),
+                    if (pickupTimeButton != null)
+                      Expanded(child: pickupTimeButton)
+                    else
+                      const Spacer(),
+                    const SizedBox(width: 6),
+                    SizedBox(width: 84, child: pickupButtonOf(true)),
                   ]),
                 ],
               )
