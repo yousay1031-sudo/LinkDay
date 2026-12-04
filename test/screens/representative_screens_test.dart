@@ -725,10 +725,15 @@ void main() {
     }
 
     // 2026-12-01: 停留所の行にお迎え先の選び直し（押せる範囲 48）を足して行が高くなったので、
-    // 名前の中心からの距離ではなく、その停留所の行（ListTile）の範囲で数える
+    // 名前の中心からの距離ではなく、その停留所の行の範囲で数える
+    // （2026-12-04: 行は ListTile をやめて 1 段にした。行のキー「…_stop_番号」で探す）
     int handlesInRow(_T t, String name) {
       final row = t.getRect(find
-          .ancestor(of: find.text(name), matching: find.byType(ListTile))
+          .ancestor(
+              of: find.text(name),
+              matching: find.byWidgetPredicate((w) =>
+                  w.key is ValueKey<String> &&
+                  RegExp(r'_stop_\d+$').hasMatch((w.key! as ValueKey<String>).value)))
           .first);
       return find
           .byIcon(Icons.drag_handle)

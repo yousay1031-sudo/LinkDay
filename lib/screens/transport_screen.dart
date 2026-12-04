@@ -2254,185 +2254,173 @@ class _TransportScreenState extends State<TransportScreen>
     }
   }
 
+  /// 停留所の行（2026-12-04 に低くした）。1 段の行に、番号・名前とお迎え先（2 行）・時刻・
+  /// 移す・除外を並べる。ボタンの押せる範囲は 48 のまま、行の高さは 48 ほど
   Widget _buildStopTile(
       TransportStop stop, int index, TransportVehicleRoute route) {
     final isPickup = route.transportType == TransportType.pickup;
     final stale = isPickup ? _staleOf(route)[stop.customerId] : null;
-    return ListTile(
-      key: ValueKey('${route.id}_stop_$index'),
-      leading: Container(
-        width: 32,
-        height: 32,
-        decoration: BoxDecoration(
-          color: AppColors.secondary.withValues(alpha: 0.15),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: AppColors.secondary.withValues(alpha: 0.4)),
-        ),
-        child: Center(
-          child: Text(
-            '${index + 1}',
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: AppColors.secondary,
+    final wait = isPickup ? _departureOf(route)?.tooLong[stop.customerId] : null;
+    // 名前の右の印（入りきらなければ少し小さくする。折り返さない）
+    Widget mark(String key, String text) => Flexible(
+          child: Padding(
+            padding: const EdgeInsets.only(left: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Container(
+                key: ValueKey('${route.id}_stop_${index}_$key'),
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: AppColors.error.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(text,
+                    maxLines: 1,
+                    style: const TextStyle(
+                        fontSize: 11,
+                        color: AppColors.error,
+                        fontWeight: FontWeight.w700)),
+              ),
             ),
           ),
-        ),
-      ),
-      title: Row(
-        children: [
-          Expanded(
+        );
+    final legInfo = [
+      if (stop.durationLabel.isNotEmpty) stop.durationLabel,
+      if (stop.distanceLabel.isNotEmpty) stop.distanceLabel,
+    ].join('・');
+    // 1 行目: 名前と印。2 行目: お迎え先（と前の停留所からの道のり）
+    final text = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          Flexible(
+            flex: 3,
             child: Text(
               stop.customerName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
             ),
           ),
           // お休みになった児童は分かるようにする（自動では外さない。外すときは「除外」）
-          if (_isAbsent(stop.customerId))
-            Container(
-              key: ValueKey('${route.id}_stop_${index}_absent'),
-              margin: const EdgeInsets.only(right: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: AppColors.error.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: const Text('お休み',
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: AppColors.error,
-                      fontWeight: FontWeight.w700)),
-            ),
+          if (_isAbsent(stop.customerId)) mark('absent', 'お休み'),
           // お迎えの時刻が未設定（自動グループ分けでは空きのある車に入れた児童）
-          if (isPickup && _stopTimeOf(stop) == null)
-            Container(
-              key: ValueKey('${route.id}_stop_${index}_untimed'),
-              margin: const EdgeInsets.only(right: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: AppColors.error.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: const Text('時刻未設定',
-                  style: TextStyle(
-                      fontSize: 11,
-                      color: AppColors.error,
-                      fontWeight: FontWeight.w700)),
-            ),
-          // 車が出られる時刻まで、待たせてよい時間を超えて待たせる（2026-12-04）
-          if (isPickup && _departureOf(route)?.tooLong[stop.customerId] != null)
-            Container(
-              key: ValueKey('${route.id}_stop_${index}_wait'),
-              margin: const EdgeInsets.only(right: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: AppColors.error.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text('${_departureOf(route)!.tooLong[stop.customerId]}分待ち',
-                  style: const TextStyle(
-                      fontSize: 11,
-                      color: AppColors.error,
-                      fontWeight: FontWeight.w700)),
-            ),
+          if (isPickup && _stopTimeOf(stop) == null) mark('untimed', '時刻未設定'),
+          // 車が出られる時刻まで、待たせてよい時間を超えて待たせる
+          if (wait != null) mark('wait', '$wait分待ち'),
           // ルートを作ったあとでお迎え先が変わった・お迎えなしになった
           if (stale != null)
-            Container(
-              key: ValueKey('${route.id}_stop_${index}_pickupChanged'),
-              margin: const EdgeInsets.only(right: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: AppColors.error.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                  stale == PickupStopState.noPickup
-                      ? PickupChoice.noneLabel
-                      : 'お迎え先変更',
+            mark('pickupChanged',
+                stale == PickupStopState.noPickup ? PickupChoice.noneLabel : 'お迎え先変更'),
+        ]),
+        Row(children: [
+          if (isPickup) ...[
+            const Icon(Icons.edit_location_alt_outlined,
+                size: 13, color: AppColors.primary),
+            const SizedBox(width: 2),
+          ],
+          Flexible(flex: 3, child: _stopPlaceText(stop, route, index)),
+          if (legInfo.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(legInfo,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                      fontSize: 11,
-                      color: AppColors.error,
-                      fontWeight: FontWeight.w700)),
+                      fontSize: 11, color: AppColors.onSurfaceVariant)),
             ),
-          if (stop.durationLabel.isNotEmpty)
-            Text(
-              stop.durationLabel,
-              style: const TextStyle(
-                  fontSize: 11, color: AppColors.onSurfaceVariant),
-            ),
-          // 別の便・車へ移す（押せる範囲 48）
-          IconButton(
-            key: ValueKey('${route.id}_stop_${index}_move'),
-            icon: const Icon(Icons.swap_vert, size: 18, color: AppColors.primary),
-            onPressed: () => _moveStop(route, index),
-            tooltip: '別の便・車へ移す',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          ),
-        ],
-      ),
-      // お迎え先（呼び名と住所）。お迎えのルートでは、ここを押して選び直す（押せる範囲 48）
-      subtitle: isPickup
-          ? Row(children: [
-              Expanded(
-                child: Semantics(
-                  container: true,
-                  button: true,
-                  label: '${stop.customerName}さんのお迎え先を変える。いまは'
-                      '${PickupPlan.stopPlaceText(stop)}',
-                  excludeSemantics: true,
-                  child: InkWell(
-                    key: ValueKey('${route.id}_stop_${index}_pickup'),
-                    onTap: () => _choosePickup(stop),
-                    borderRadius: BorderRadius.circular(6),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 48),
-                      child: Row(children: [
-                        const Icon(Icons.edit_location_alt_outlined,
-                            size: 16, color: AppColors.primary),
-                        const SizedBox(width: 4),
-                        Expanded(child: _stopPlaceText(stop, route, index)),
-                      ]),
-                    ),
+          ],
+        ]),
+      ],
+    );
+    return Material(
+      key: ValueKey('${route.id}_stop_$index'),
+      type: MaterialType.transparency,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 1, 4, 1),
+        child: Row(
+          children: [
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: AppColors.secondary.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(7),
+                border:
+                    Border.all(color: AppColors.secondary.withValues(alpha: 0.4)),
+              ),
+              child: Center(
+                child: Text(
+                  '${index + 1}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.secondary,
                   ),
                 ),
               ),
-              const SizedBox(width: 4),
-              _stopTimeButton(stop, route, index),
-            ])
-          : _stopPlaceText(stop, route, index),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (stop.distanceLabel.isNotEmpty)
-            Text(
-              stop.distanceLabel,
-              style: const TextStyle(
-                  fontSize: 11, color: AppColors.onSurfaceVariant),
             ),
-          const SizedBox(width: 4),
-          // 印の大きさはそのまま、押せる範囲を 48 にする
-          IconButton(
-            key: ValueKey('${route.id}_stop_${index}_remove'),
-            icon: const Icon(Icons.close, size: 18, color: AppColors.error),
-            onPressed: () => _removeStop(route, index),
-            tooltip: '除外',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          ),
-          // 並べ替えのつまみと押し間違えないように間を空ける
-          const SizedBox(width: 16),
-          // PC（Windows・Mac・Linux）では並べ替えの一覧が右端につまみを自分で
-          // 出すので、ここでは同じ幅を空けるだけにする（印が 2 つ重ならない）。
-          // スマートフォンは長押しで並べ替えるので、目印としてここに出す。
-          if (_listShowsOwnDragHandle(Theme.of(context).platform))
-            const SizedBox(width: 20)
-          else
-            const Icon(Icons.drag_handle,
-                size: 20, color: AppColors.onSurfaceVariant),
-        ],
+            const SizedBox(width: 8),
+            // お迎えのルートでは、名前とお迎え先を押してお迎え先を選び直す（押せる範囲 48）
+            Expanded(
+              child: isPickup
+                  ? Semantics(
+                      container: true,
+                      button: true,
+                      label: '${stop.customerName}さんのお迎え先を変える。いまは'
+                          '${PickupPlan.stopPlaceText(stop)}',
+                      excludeSemantics: true,
+                      child: InkWell(
+                        key: ValueKey('${route.id}_stop_${index}_pickup'),
+                        onTap: () => _choosePickup(stop),
+                        borderRadius: BorderRadius.circular(6),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Align(alignment: Alignment.centerLeft, child: text),
+                        ),
+                      ),
+                    )
+                  : ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Align(alignment: Alignment.centerLeft, child: text),
+                    ),
+            ),
+            if (isPickup) ...[
+              const SizedBox(width: 2),
+              _stopTimeButton(stop, route, index),
+            ],
+            // 別の便・車へ移す（押せる範囲 48）
+            IconButton(
+              key: ValueKey('${route.id}_stop_${index}_move'),
+              icon: const Icon(Icons.swap_vert, size: 18, color: AppColors.primary),
+              onPressed: () => _moveStop(route, index),
+              tooltip: '別の便・車へ移す',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            ),
+            // 印の大きさはそのまま、押せる範囲を 48 にする
+            IconButton(
+              key: ValueKey('${route.id}_stop_${index}_remove'),
+              icon: const Icon(Icons.close, size: 18, color: AppColors.error),
+              onPressed: () => _removeStop(route, index),
+              tooltip: '除外',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            ),
+            // 並べ替えのつまみと押し間違えないように間を空ける
+            const SizedBox(width: 12),
+            // PC（Windows・Mac・Linux）では並べ替えの一覧が右端につまみを自分で
+            // 出すので、ここでは同じ幅を空けるだけにする（印が 2 つ重ならない）。
+            // スマートフォンは長押しで並べ替えるので、目印としてここに出す。
+            if (_listShowsOwnDragHandle(Theme.of(context).platform))
+              const SizedBox(width: 24)
+            else
+              const Icon(Icons.drag_handle,
+                  size: 20, color: AppColors.onSurfaceVariant),
+          ],
+        ),
       ),
-      dense: true,
     );
   }
 
