@@ -1745,24 +1745,28 @@ class _TransportScreenState extends State<TransportScreen>
             const Icon(Icons.directions_car_outlined,
                 size: 18, color: AppColors.onSurfaceVariant),
             const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                route.vehicleName,
-                key: ValueKey('${route.id}_title'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.onSurfaceVariant),
-              ),
+            // 名前と「0名」で残りの幅を使い、メニューは右端に置く
+            Expanded(
+              child: Row(children: [
+                Flexible(
+                  child: Text(
+                    route.vehicleName,
+                    key: ValueKey('${route.id}_title'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.onSurfaceVariant),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text('0名',
+                    key: ValueKey('${route.id}_emptyCount'),
+                    style: const TextStyle(
+                        fontSize: 13, color: AppColors.onSurfaceVariant)),
+              ]),
             ),
-            const SizedBox(width: 8),
-            Text('0名',
-                key: ValueKey('${route.id}_emptyCount'),
-                style: const TextStyle(
-                    fontSize: 13, color: AppColors.onSurfaceVariant)),
-            const Spacer(),
             PopupMenuButton<String>(
               key: ValueKey('${route.id}_menu'),
               tooltip: '${route.vehicleName}のメニュー',

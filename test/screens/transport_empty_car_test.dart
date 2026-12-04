@@ -95,8 +95,10 @@ void main() {
         expect(find.descendant(of: row, matching: f), findsNothing);
       }
       expect(find.byKey(const Key('transportFooter_最適化')), findsOneWidget, reason: '車両A だけ');
-      // メニュー（押せる範囲 48）
-      expect(t.getSize(find.byKey(ValueKey('${b.id}_menu'))).height, greaterThanOrEqualTo(48));
+      // メニュー（押せる範囲 48。行の右端）
+      final menu = find.byKey(ValueKey('${b.id}_menu'));
+      expect(t.getSize(menu).height, greaterThanOrEqualTo(48));
+      expect(t.getRect(menu).right, greaterThan(t.getRect(row).right - 24), reason: '右端');
 
       // 車両A の b を、0 名の車両B へ移せる
       final move = find.byKey(ValueKey('${a.id}_stop_1_move'));
