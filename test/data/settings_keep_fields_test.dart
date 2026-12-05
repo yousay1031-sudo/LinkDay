@@ -44,6 +44,8 @@ final Map<String, dynamic> _nonDefault = {
   'maxTripsPerVehicle': 3,
   // 2026-12-04: 待ち時間が長すぎる児童は乗せない（既定は false）
   'dropLongWaitTrips': true,
+  // 2026-12-05: 下校から迎えに行くまで（既定は 10 分）
+  'pickupAfterDismissalMinutes': 25,
 };
 
 void main() {
@@ -93,6 +95,10 @@ void main() {
           vehicleTurnaroundMinutes: 45,
           maxTripsPerVehicle: 2,
           dropLongWaitTrips: false),
+    ),
+    '下校から迎えに行くまで': (
+      {'pickupAfterDismissalMinutes'},
+      () => svc.updatePickupAfterDismissal(15),
     ),
     '業務日誌の選択肢': (
       {'journalActivityOptions'},

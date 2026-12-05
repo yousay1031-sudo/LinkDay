@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../data/fs_values.dart';
 import '../models/app_settings.dart';
 import '../services/app_version.dart';
+import 'school_times_screen.dart';
 import '../verify/verify_config.dart';
 import '../verify/verify_faults.dart';
 import '../data/staff_session.dart';
@@ -638,6 +639,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 16),
                   _buildPickupTripsSection(),
                   const SizedBox(height: 16),
+                  _buildSchoolTimesSection(),
+                  const SizedBox(height: 16),
                   // ステップ3: 業務日誌「その日の内容」の選択肢（その場で保存する）
                   const _SectionCard(
                     title: '業務日誌の内容の選択肢',
@@ -1079,6 +1082,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           );
         },
+      ),
+    );
+  }
+
+  // ── セクション: 学校の下校時刻（段2。2026-12-05）──────────────
+
+  Widget _buildSchoolTimesSection() {
+    return _SectionCard(
+      title: '学校の下校時刻',
+      icon: Icons.school_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '学校ごとに、下校の型（4時間・5時間・6時間など）と時刻を入れます。'
+            '時間割の入力で型を選ぶと、お迎えの時刻（下校時刻 + 迎えに行くまでの分）が入ります。',
+            style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const Key('settingsSchoolTimes'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+            icon: const Icon(Icons.schedule),
+            label: const Text('学校の下校時刻を開く'),
+            onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SchoolTimesScreen())),
+          ),
+        ],
       ),
     );
   }

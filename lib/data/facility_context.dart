@@ -35,6 +35,12 @@ class FsPaths {
   /// 翌日予約選択の確認の記録（ステップ4）: facilities/{facilityId}/dayConfirmations/{YYYY-MM-DD}
   static const String dayConfirmations = 'dayConfirmations';
 
+  /// 学校ごとの下校時刻の表（段2）: facilities/{facilityId}/schools/{id}
+  static const String schools = 'schools';
+
+  /// 時間割の入力（段2）: facilities/{facilityId}/schoolDayChoices/{YYYY-MM-DD}_{学校と学年の印}
+  static const String schoolDayChoices = 'schoolDayChoices';
+
   /// settings コレクション内の唯一のドキュメント ID
   static const String settingsDocId = 'app';
 }

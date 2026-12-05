@@ -102,6 +102,14 @@ class AppSettings {
   /// 超えるとき、乗せずに「乗れていない児童」に入れるか（2026-12-04。既定は入れずに印を出す）
   bool dropLongWaitTrips;
 
+  /// 下校から何分後に迎えに行くか（段2。2026-12-05。学校ごとに変えることもできる
+  /// → schools/{id}.offsetMinutes）。お迎えの時刻 = 下校時刻 + この分
+  int pickupAfterDismissalMinutes;
+
+  static const int defaultPickupAfterDismissalMinutes = 10;
+  static const ({int min, int max, int step}) pickupAfterDismissalRange =
+      (min: 0, max: 90, step: 5);
+
   static const int defaultTripWindowMinutes = 20;
   static const int defaultMaxWaitMinutes = 15;
   static const int defaultVehicleTurnaroundMinutes = 40;
@@ -146,7 +154,10 @@ class AppSettings {
     int? vehicleTurnaroundMinutes,
     int? maxTripsPerVehicle,
     this.dropLongWaitTrips = false,
-  })  : tripWindowMinutes =
+    int? pickupAfterDismissalMinutes,
+  })  : pickupAfterDismissalMinutes = clampTo(pickupAfterDismissalMinutes,
+            pickupAfterDismissalRange, defaultPickupAfterDismissalMinutes),
+        tripWindowMinutes =
             clampTo(tripWindowMinutes, tripWindowRange, defaultTripWindowMinutes),
         maxWaitMinutes = clampTo(maxWaitMinutes, maxWaitRange, defaultMaxWaitMinutes),
         vehicleTurnaroundMinutes = clampTo(
@@ -203,6 +214,7 @@ class AppSettings {
       vehicleTurnaroundMinutes: vehicleTurnaroundMinutes,
       maxTripsPerVehicle: maxTripsPerVehicle,
       dropLongWaitTrips: dropLongWaitTrips,
+      pickupAfterDismissalMinutes: pickupAfterDismissalMinutes,
     );
   }
 
@@ -348,6 +360,7 @@ class AppSettings {
         'vehicleTurnaroundMinutes': vehicleTurnaroundMinutes,
         'maxTripsPerVehicle': maxTripsPerVehicle,
         'dropLongWaitTrips': dropLongWaitTrips,
+        'pickupAfterDismissalMinutes': pickupAfterDismissalMinutes,
       };
 
   factory AppSettings.fromFirestore(Map<String, dynamic> d) {
@@ -386,6 +399,8 @@ class AppSettings {
       maxTripsPerVehicle: _intOrNull(d['maxTripsPerVehicle']),
       // 項目の無い設定（2026-12-04 より前）は「入れずに印を出す」
       dropLongWaitTrips: d['dropLongWaitTrips'] == true,
+      // 項目の無い設定（2026-12-05 より前）は既定値（10 分）
+      pickupAfterDismissalMinutes: _intOrNull(d['pickupAfterDismissalMinutes']),
     );
   }
 
