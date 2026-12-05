@@ -19,6 +19,7 @@ import { buildDemoTransport } from './dummy_transport.mjs';
 import { buildDemoSettings } from './dummy_settings.mjs';
 import { buildDemoJournals } from './dummy_journals.mjs';
 import { buildDemoPlans } from './dummy_plans.mjs';
+import { buildDemoSchools, buildDemoDayChoices } from './dummy_schools.mjs';
 
 await assertLocalEmulator();
 
@@ -274,6 +275,35 @@ if (dataMode === 'empty') {
     '設定の投入'
   );
   console.log(`[seed] 設定: ${settingsCreated ? '新規' : '既存のまま（触らない）'}`);
+
+  // ── 段2: 学校の下校時刻の表と、時間割の入力で型を選んである週（今週）。無いときだけ作る
+  let schoolCreated = 0;
+  const schoolDocs = buildDemoSchools();
+  for (const d of schoolDocs) {
+    const ok = await createIfMissing(
+      `facilities/${FACILITY_ID}/schools/${d.id}`,
+      { ...toFsFields(d.data), ...audit },
+      `学校の表 ${d.id} の投入`
+    );
+    if (ok) schoolCreated++;
+  }
+  const choiceDocs = buildDemoDayChoices(now);
+  let choiceCreated = 0;
+  for (let i = 0; i < choiceDocs.length; i += 25) {
+    const res = await Promise.all(
+      choiceDocs.slice(i, i + 25).map((d) =>
+        createIfMissing(
+          `facilities/${FACILITY_ID}/schoolDayChoices/${d.id}`,
+          { ...toFsFields(d.data), ...audit },
+          `時間割の入力 ${d.id} の投入`
+        )
+      )
+    );
+    choiceCreated += res.filter(Boolean).length;
+  }
+  console.log(
+    `[seed] 学校の表: 新規 ${schoolCreated} 校 / 時間割の入力: 新規 ${choiceCreated} マス（既存 ${choiceDocs.length - choiceCreated}）`
+  );
 
   // ── 業務日誌（ステップ3）: 昨日と一昨日。無いときだけ作る
   let journalCreated = 0;
