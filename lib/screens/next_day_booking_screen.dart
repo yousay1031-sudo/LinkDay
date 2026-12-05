@@ -20,6 +20,7 @@ import '../services/weekly_schedule_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/name_search.dart';
 import '../utils/week_util.dart';
+import 'timetable_input_screen.dart';
 import '../widgets/pickup_time_dialog.dart';
 import '../widgets/pickup_choice_dialog.dart';
 import 'attendance_screen.dart';
@@ -510,7 +511,16 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
   Widget build(BuildContext context) {
     final d = _date;
     return Scaffold(
-      appBar: AppBar(title: const Text('翌日予約選択')),
+      appBar: AppBar(title: const Text('翌日予約選択'), actions: [
+        // 時間割の入力（段2。学校と学年ごとに下校の型を選んで、お迎えの時刻を入れる）
+        IconButton(
+          key: const Key('nextDayTimetable'),
+          tooltip: '時間割の入力',
+          icon: const Icon(Icons.school_outlined),
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => TimetableInputScreen(initialDate: d ?? DateTime.now()))),
+        ),
+      ]),
       body: d == null
           ? Center(
               child: _error != null

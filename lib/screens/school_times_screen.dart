@@ -2,6 +2,7 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import '../data/day_ticker.dart';
 import '../data/staff_session.dart';
 import '../models/app_settings.dart';
 import '../models/customer.dart';
@@ -9,6 +10,7 @@ import '../models/school_timetable.dart';
 import '../services/customer_service.dart';
 import '../services/school_service.dart';
 import '../services/settings_service.dart';
+import '../services/timetable_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/clock_time_picker.dart';
 import '../widgets/motion/success_feedback.dart';
@@ -95,7 +97,47 @@ class SchoolTimesScreen extends StatelessWidget {
 }
 
 /// 下校時刻・迎えに行くまでの分を直したあと（時間割の入力で入れた先の予定を直すか聞く）
-Future<void> afterSchoolTimesChanged(BuildContext context, {String? schoolName}) async {}
+Future<void> afterSchoolTimesChanged(BuildContext context, {String? schoolName}) async {
+  final today = DayTicker.instance.today;
+  final list = await TimetableService.instance
+      .futureTypeChoices(today: today, schoolName: schoolName);
+  if (list.isEmpty || !context.mounted) return;
+  final days = {for (final (d, _, _) in list) d}.length;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      key: const Key('schoolReapplyAsk'),
+      title: const Text('入っている予定の時刻も直しますか'),
+      content: Text('今日より先の $days 日分に、時間割の入力で入れたお迎えの時刻があります'
+          '${schoolName == null ? '' : '（$schoolName）'}。新しい下校時刻で直しますか。'
+          '\n手で入れた時刻は直しません。今日と今日より前の日も直しません。'),
+      actions: [
+        TextButton(
+          key: const Key('schoolReapplyNo'),
+          style: TextButton.styleFrom(minimumSize: const Size(64, 48)),
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('直さない'),
+        ),
+        FilledButton(
+          key: const Key('schoolReapplyYes'),
+          style: FilledButton.styleFrom(minimumSize: const Size(64, 48)),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: const Text('直す'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  try {
+    final r = await TimetableService.instance
+        .reapplyFuture(today: today, schoolName: schoolName);
+    if (!context.mounted) return;
+    showSuccessSnack(context,
+        '先の予定の時刻を直しました（対象 ${r.applied.length}名${r.byHand.isEmpty ? '' : '・手で入れた ${r.byHand.length}名は直していません'}）');
+  } on StaffNotSelectedException {
+    return;
+  }
+}
 
 /// 文字を 1 つ入れてもらう（空なら null）
 Future<String?> askText(BuildContext context,

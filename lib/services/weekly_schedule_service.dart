@@ -599,7 +599,12 @@ class WeeklyScheduleService extends ChangeNotifier {
         if (best != null && !slot.date.isAfter(best)) continue;
         for (final e in slot.entries) {
           if (e.customerId != customerId) continue;
-          final c = e.explicitPickup;
+          // 時間割の入力の「お迎えなし」は、その日だけ（次の日に引き継がない。段2）
+          final c = e.pickupTimeSource == PickupTimeSource.schoolNone
+              ? (e.transportLocationIndex == null
+                  ? null
+                  : PickupChoice.location(e.transportLocationIndex!))
+              : e.explicitPickup;
           if (c == null) continue;
           best = slot.date;
           choice = c;
@@ -708,6 +713,72 @@ class WeeklyScheduleService extends ChangeNotifier {
         ..pickupTimeSource = t == null ? PickupTimeSource.cleared : source;
     }
     await saveSchedule(schedule, stamp: stamp);
+  }
+
+  /// 時間割の入力から、その日の予定にお迎えの時刻（または「お迎えなし」）を入れる（段2。
+  /// 担当者が必要）。
+  /// - お休み・予定の無い児童は飛ばす
+  /// - 手で入れた時刻（消したものを含む）は変えない（[SchoolApplyOutcome.byHand] に入れる）
+  /// - 時刻: ふだんから「お迎えなし」の児童は飛ばす。時間割の入力で「お迎えなし」にしていた
+  ///   予定は、お迎えなしを戻してから時刻を入れる
+  /// - お迎えなし: 職員がすでに「お迎えなし」を選んでいる予定はそのまま
+  /// - [onlySchoolSource] のときは、時間割の入力で入れた予定だけを直す（下校時刻を直したとき）
+  Future<SchoolApplyOutcome> applySchoolTimes(
+    DateTime date,
+    Map<String, SchoolTimeAction> actions, {
+    required Customer? Function(String id) customerOf,
+    bool onlySchoolSource = false,
+    AuditStamp? stamp,
+  }) async {
+    final applied = <String>{}, byHand = <String>{};
+    final schedule = await _editable(WeekUtil.weekKeyFromDate(date));
+    final slot = schedule?.slotForDate(date);
+    if (schedule == null || slot == null) return SchoolApplyOutcome(applied, byHand);
+    final st = stamp ?? await StaffSession.instance.requireStamp();
+    var changed = false;
+    for (final MapEntry(key: id, value: a) in actions.entries) {
+      final e = slot.findEntry(id);
+      final c = customerOf(id);
+      if (e == null || c == null || e.status == ScheduleStatus.cancelled) continue;
+      final src = e.pickupTimeSource;
+      if (e.pickupTimeByHand) {
+        byHand.add(id);
+        continue;
+      }
+      if (onlySchoolSource &&
+          src != PickupTimeSource.school &&
+          src != PickupTimeSource.schoolNone) {
+        continue;
+      }
+      if (a.isNone) {
+        if (e.noPickup && src != PickupTimeSource.schoolNone) continue;
+        // ふだんから（またはその日に職員が選んで）お迎えなしの児童は、そのまま
+        if (src != PickupTimeSource.schoolNone && pickupFor(c, e, date).isNone) continue;
+        if (!(e.noPickup && src == PickupTimeSource.schoolNone && e.pickupTime == null)) {
+          e
+            ..noPickup = true
+            ..pickupTime = null
+            ..pickupTimeSource = PickupTimeSource.schoolNone;
+          changed = true;
+        }
+        applied.add(id);
+        continue;
+      }
+      final wasSchoolNone = e.noPickup && src == PickupTimeSource.schoolNone;
+      if (!wasSchoolNone && pickupFor(c, e, date).isNone) continue;
+      if (wasSchoolNone || e.pickupTime != a.time || src != PickupTimeSource.school) {
+        e
+          ..noPickup = wasSchoolNone ? false : e.noPickup
+          ..pickupTime = a.time
+          ..pickupTimeSource = PickupTimeSource.school;
+        changed = true;
+      }
+      applied.add(id);
+    }
+    if (changed) {
+      await saveSchedule(schedule, stamp: st);
+    }
+    return SchoolApplyOutcome(applied, byHand);
   }
 
   /// 同じ学校・同じ学年の児童（その日に予定があり、お休み・お迎えなしでない）。

@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/customer.dart';
 import '../models/pickup_choice.dart';
 import '../services/pickup_plan.dart';
+import 'timetable_input_screen.dart';
 import '../widgets/pickup_time_dialog.dart';
 import '../widgets/pickup_choice_dialog.dart';
 import '../verify/verify_config.dart';
@@ -961,6 +962,17 @@ class _TransportScreenState extends State<TransportScreen>
     return AppBar(
       title: const Text('送迎計画'),
       actions: [
+        // 時間割の入力（段2。学校と学年ごとに下校の型を選んで、お迎えの時刻を入れる）
+        IconButton(
+          key: const Key('transportTimetable'),
+          icon: const Icon(Icons.school_outlined),
+          tooltip: '時間割の入力',
+          onPressed: () async {
+            await Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => TimetableInputScreen(initialDate: _selectedDate)));
+            if (mounted) _loadAll();
+          },
+        ),
         // 自動グループ分けポップアップ
         PopupMenuButton<String>(
           icon: const Icon(Icons.auto_awesome),

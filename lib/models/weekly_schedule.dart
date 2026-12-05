@@ -182,7 +182,34 @@ class PickupTimeSource {
   /// 職員が手で消した（前の週の値を引き継がず、未設定にする）
   static const String cleared = 'cleared';
 
-  // 次の作業（学校の下校時刻と「何時間授業か」から入れる）では 'school' を足す予定
+  /// 時間割の入力（学校の下校時刻 + 迎えに行くまでの分）から入れた（段2。2026-12-05）。
+  /// 手で入れた時刻ではないので、時間割の入力・まとめての入力で入れ直す
+  static const String school = 'school';
+
+  /// 時間割の入力で「お迎えなし」にした（段2）。[ScheduleEntry.noPickup] を true にし、時刻は
+  /// 空。時間割の入力で型や時刻を選び直すと「お迎えなし」を戻す。次の日のお迎え先の引き継ぎ
+  /// （前回選んだお迎え先）には使わない
+  static const String schoolNone = 'schoolNone';
+}
+
+/// 時間割の入力で、その日の予定に入れるもの（時刻か「お迎えなし」）
+class SchoolTimeAction {
+  /// お迎えの時刻（"14:35"）。null は「お迎えなし」
+  final String? time;
+  const SchoolTimeAction.time(String this.time);
+  const SchoolTimeAction.none() : time = null;
+  bool get isNone => time == null;
+}
+
+/// 時間割の入力で予定に入れた結果
+class SchoolApplyOutcome {
+  /// 時刻（または「お迎えなし」）を入れた児童
+  final Set<String> applied;
+
+  /// 手で入れた時刻があるので変えなかった児童
+  final Set<String> byHand;
+
+  const SchoolApplyOutcome(this.applied, this.byHand);
 }
 
 /// その日のお迎えの時刻の決まり方
