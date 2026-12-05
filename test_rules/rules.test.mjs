@@ -1132,3 +1132,60 @@ describe('お迎えの時刻と便（2026-12-02。ルールは変えていない
       audited({ date: DAY, transportType: 'pickup', vehicleIndex: 0, trip: 2, stops: [] })));
   });
 });
+
+describe('学校の下校時刻・時間割の入力・4 月の進級（2026-12-05。ルールは変えていない）', () => {
+  const DAY = '2026-12-07';
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `facilities/${FAC}/customers/t1`), {
+        name: '架空 t1', nameKana: 'カクウ', isActive: true, transportLocations: [],
+        school: '架空の学校', grade: '小6', updatedByStaffId: 's1', updatedByStaffName: '職員',
+      });
+      await setDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_t1`), {
+        date: DAY, weekKey: '2026-W50', customerId: 't1', customerName: '架空 t1',
+        status: 'planned', note: null, updatedByStaffId: null, updatedByStaffName: '自動',
+      });
+    });
+  });
+
+  const school = {
+    name: '架空の学校', offsetMinutes: null,
+    types: [{ id: 't5', name: '5時間' }],
+    bands: [{ id: 'all', name: '全学年', grades: [], times: { t5: '14:30' } }],
+  };
+  const choice = {
+    date: DAY, school: '架空の学校', grade: '小6', kind: 'type', typeId: 't5', typeName: '5時間', time: null,
+  };
+
+  test('職員は担当者の記録を付けて、学校の表・時間割の入力・時刻の入れ方・学年の年度・迎えに行くまでの分を書ける', async () => {
+    const db = memberA();
+    await assertSucceeds(setDoc(doc(db, `facilities/${FAC}/schools/s1`), audited(school), { merge: true }));
+    await assertSucceeds(getDoc(doc(db, `facilities/${FAC}/schools/s1`)));
+    await assertSucceeds(setDoc(doc(db, `facilities/${FAC}/schoolDayChoices/${DAY}_0a1b2c3d`), audited(choice)));
+    await assertSucceeds(getDoc(doc(db, `facilities/${FAC}/schoolDayChoices/${DAY}_0a1b2c3d`)));
+    await assertSucceeds(updateDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_t1`),
+      audited({ pickupTime: '14:40', pickupTimeSource: 'school' })));
+    await assertSucceeds(updateDoc(doc(db, `facilities/${FAC}/scheduleEntries/${DAY}_t1`),
+      audited({ pickupTime: null, pickupTimeSource: 'schoolNone', noPickup: true })));
+    await assertSucceeds(updateDoc(doc(db, `facilities/${FAC}/customers/t1`),
+      audited({ gradeYear: 2026, noAutoAdvanceGrade: false, keepSchoolOnAdvance: true })));
+    await assertSucceeds(setDoc(doc(db, `facilities/${FAC}/settings/app`),
+      audited({ pickupAfterDismissalMinutes: 10 }), { merge: true }));
+    // 担当者の記録が無い書き込みは今までどおり拒否
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/schools/s2`), school));
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/schoolDayChoices/${DAY}_ffffffff`), choice));
+  });
+
+  test('ほかの事業所のアカウントは、学校の表・時間割の入力を読めない・書けない', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `facilities/${FAC}/schools/s1`), school);
+      await setDoc(doc(ctx.firestore(), `facilities/${FAC}/schoolDayChoices/${DAY}_0a1b2c3d`), choice);
+    });
+    const db = memberB();
+    await assertFails(getDoc(doc(db, `facilities/${FAC}/schools/s1`)));
+    await assertFails(getDoc(doc(db, `facilities/${FAC}/schoolDayChoices/${DAY}_0a1b2c3d`)));
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/schools/s3`), audited(school)));
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/schoolDayChoices/${DAY}_11111111`), audited(choice)));
+  });
+});
