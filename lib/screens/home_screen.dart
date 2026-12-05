@@ -773,6 +773,7 @@ class _HomeScreenState extends State<HomeScreen> {
     Widget chip(Key key, String text) => ActionChip(
           key: key,
           materialTapTargetSize: MaterialTapTargetSize.padded,
+          visualDensity: VisualDensity.standard,
           avatar: const Icon(Icons.school_outlined, size: 18, color: AppColors.primaryDark),
           label: Text(text, style: const TextStyle(fontWeight: FontWeight.w700)),
           backgroundColor: AppColors.warning.withValues(alpha: 0.12),

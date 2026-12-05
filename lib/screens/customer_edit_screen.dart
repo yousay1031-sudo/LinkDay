@@ -989,6 +989,7 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
           child: Column(children: [
         CheckboxListTile(
           key: const Key('customerNoAutoAdvance'),
+          visualDensity: VisualDensity.standard,
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
           value: _noAutoAdvance,
@@ -999,6 +1000,7 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
         ),
         CheckboxListTile(
           key: const Key('customerKeepSchool'),
+          visualDensity: VisualDensity.standard,
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
           value: _keepSchool,

@@ -965,6 +965,7 @@ class _TransportScreenState extends State<TransportScreen>
         // 時間割の入力（段2。学校と学年ごとに下校の型を選んで、お迎えの時刻を入れる）
         IconButton(
           key: const Key('transportTimetable'),
+          visualDensity: VisualDensity.standard, // 押せる範囲 48（パソコンのブラウザでも）
           icon: const Icon(Icons.school_outlined),
           tooltip: '時間割の入力',
           onPressed: () async {

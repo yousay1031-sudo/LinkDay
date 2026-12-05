@@ -12,6 +12,7 @@ import '../services/school_service.dart';
 import '../services/settings_service.dart';
 import '../services/timetable_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/standard_density.dart';
 import '../widgets/clock_time_picker.dart';
 import '../widgets/motion/success_feedback.dart';
 import '../widgets/select_chip.dart';
@@ -25,7 +26,9 @@ class SchoolTimesScreen extends StatelessWidget {
   const SchoolTimesScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StandardDensity(child: Builder(builder: _build));
+
+  Widget _build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('学校の下校時刻')),
       body: ListenableBuilder(
@@ -307,15 +310,24 @@ class _SchoolRow extends StatelessWidget {
 }
 
 /// 1 校の表（下校の型・学年のまとまり・型ごとの下校時刻・迎えに行くまでの分）
-class SchoolEditScreen extends StatefulWidget {
+class SchoolEditScreen extends StatelessWidget {
   const SchoolEditScreen({super.key, required this.schoolId});
   final String schoolId;
 
+  // 状態（とダイアログを開く context）を、密度を詰めない Theme の下に置く
   @override
-  State<SchoolEditScreen> createState() => _SchoolEditScreenState();
+  Widget build(BuildContext context) => StandardDensity(child: _SchoolEditPage(schoolId: schoolId));
 }
 
-class _SchoolEditScreenState extends State<SchoolEditScreen> {
+class _SchoolEditPage extends StatefulWidget {
+  const _SchoolEditPage({required this.schoolId});
+  final String schoolId;
+
+  @override
+  State<_SchoolEditPage> createState() => _SchoolEditScreenState();
+}
+
+class _SchoolEditScreenState extends State<_SchoolEditPage> {
   late SchoolTimetable _s;
   late SchoolTimetable _saved;
 

@@ -9,6 +9,7 @@ import '../services/school_service.dart';
 import '../services/settings_service.dart';
 import '../services/timetable_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/standard_density.dart';
 import '../utils/week_util.dart';
 import '../widgets/clock_time_picker.dart';
 import 'customer_edit_screen.dart';
@@ -23,15 +24,25 @@ import 'school_times_screen.dart';
 /// - 保存: 対象の児童のその日の予定に、お迎えの時刻（下校時刻 + 迎えに行くまでの分）を入れる。
 ///   手で入れた時刻は上書きしない（その人数を知らせる）
 /// - 学校・学年が入っていない児童は下に出し、顧客の編集へ進める
-class TimetableInputScreen extends StatefulWidget {
+class TimetableInputScreen extends StatelessWidget {
   const TimetableInputScreen({super.key, required this.initialDate});
   final DateTime initialDate;
 
+  // 状態（とダイアログを開く context）を、密度を詰めない Theme の下に置く
   @override
-  State<TimetableInputScreen> createState() => _TimetableInputScreenState();
+  Widget build(BuildContext context) =>
+      StandardDensity(child: _TimetableInputPage(initialDate: initialDate));
 }
 
-class _TimetableInputScreenState extends State<TimetableInputScreen> {
+class _TimetableInputPage extends StatefulWidget {
+  const _TimetableInputPage({required this.initialDate});
+  final DateTime initialDate;
+
+  @override
+  State<_TimetableInputPage> createState() => _TimetableInputScreenState();
+}
+
+class _TimetableInputScreenState extends State<_TimetableInputPage> {
   late DateTime _monday = WeekUtil.weekStartFromDate(widget.initialDate);
   TimetableWeek? _week;
   Object? _error;

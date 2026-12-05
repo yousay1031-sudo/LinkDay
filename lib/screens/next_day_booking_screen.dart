@@ -515,6 +515,7 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
         // 時間割の入力（段2。学校と学年ごとに下校の型を選んで、お迎えの時刻を入れる）
         IconButton(
           key: const Key('nextDayTimetable'),
+          visualDensity: VisualDensity.standard, // 押せる範囲 48（パソコンのブラウザでも）
           tooltip: '時間割の入力',
           icon: const Icon(Icons.school_outlined),
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(

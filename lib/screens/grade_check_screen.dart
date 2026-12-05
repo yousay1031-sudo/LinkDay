@@ -6,6 +6,7 @@ import '../models/customer.dart';
 import '../services/customer_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/school_year.dart';
+import '../widgets/standard_density.dart';
 import 'customer_edit_screen.dart';
 
 /// 4 月の進級で確かめる児童（段2 の 3。2026-12-05）
@@ -29,7 +30,9 @@ class GradeCheckScreen extends StatelessWidget {
       ]..sort((a, b) => a.nameKana.compareTo(b.nameKana));
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StandardDensity(child: Builder(builder: _build));
+
+  Widget _build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: Text('${SchoolYear.current}年度の進級の確認')),
       body: ListenableBuilder(
