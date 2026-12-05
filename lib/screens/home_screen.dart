@@ -16,6 +16,7 @@ import '../models/support_plan_alerts.dart';
 import '../models/app_settings.dart';
 import '../theme/app_theme.dart';
 import 'attendance_screen.dart';
+import 'grade_check_screen.dart';
 import 'daily_journal_screen.dart';
 import 'next_day_booking_screen.dart';
 import 'customer_management_screen.dart';
@@ -531,7 +532,10 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
           const SizedBox(width: 10),
-          const Text('LinkDay'),
+          // 狭い幅で右の事業所名・アイコンと重ならないよう縮める
+          const Flexible(
+            child: Text('LinkDay', maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
         ],
       ),
       actions: [
@@ -722,6 +726,9 @@ class _HomeScreenState extends State<HomeScreen> {
             if (_overProjected.isNotEmpty)
               _buildOverProjectedCard(context, padding),
 
+            // 段2 の 3: 4 月の進級（0 名のときは出さない）
+            _buildGradeChecks(context, padding),
+
             // グリッドメニュー
             // 入場スタガーは画面を開いた最初の 1 回だけ（StaggerScope の窓）。
             // 画面幅の変更・バッジ更新などの再ビルドでは再生しない
@@ -753,6 +760,31 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         );
       },
+    );
+  }
+
+  /// 4 月の進級で確かめる児童（学校の確認が必要・卒業の学年）。0 名のときは何も出さない
+  Widget _buildGradeChecks(BuildContext context, double padding) {
+    final check = GradeCheckScreen.schoolCheck().length;
+    final grads = GradeCheckScreen.graduates().length;
+    if (check == 0 && grads == 0) return const SizedBox.shrink();
+    void open() => Navigator.push(
+        context, MaterialPageRoute<void>(builder: (_) => const GradeCheckScreen()));
+    Widget chip(Key key, String text) => ActionChip(
+          key: key,
+          materialTapTargetSize: MaterialTapTargetSize.padded,
+          avatar: const Icon(Icons.school_outlined, size: 18, color: AppColors.primaryDark),
+          label: Text(text, style: const TextStyle(fontWeight: FontWeight.w700)),
+          backgroundColor: AppColors.warning.withValues(alpha: 0.12),
+          side: BorderSide(color: AppColors.warning.withValues(alpha: 0.5)),
+          onPressed: open,
+        );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(padding, 0, padding, 4),
+      child: Wrap(spacing: 8, runSpacing: 4, children: [
+        if (check > 0) chip(const Key('homeSchoolCheck'), '学校の確認が必要 $check名'),
+        if (grads > 0) chip(const Key('homeGraduates'), '卒業の学年 $grads名'),
+      ]),
     );
   }
 

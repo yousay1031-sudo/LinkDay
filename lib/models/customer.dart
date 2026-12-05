@@ -2,6 +2,7 @@ import 'package:uuid/uuid.dart';
 
 import '../data/audit.dart' show readTimestamp;
 import '../data/fs_values.dart';
+import '../utils/school_year.dart';
 import 'pickup_choice.dart';
 
 /// 顧客（児童）モデル
@@ -85,11 +86,58 @@ class Customer {
   // ── 学校・学年（2026-12-02 追加）───────────────────────────────
   // お迎えの時刻を、同じ学校・同じ学年の児童にまとめて入れるために使う。
 
-  /// 学校（文字。未設定は null）
-  String? school;
+  // 学年は「何年度の時点か」（[gradeYear]）と一緒に保存し、今の年度との差だけ上げて見せる
+  // （段2 の 3。2026-12-05。年度は 4 月 1 日に切り替わる。[SchoolYear]）。
+  // 保存の値は [storedSchool] / [storedGrade]、画面や計算で使うのは [school] / [grade]。
 
-  /// 学年（[kGrades] のどれか。未設定は null）
-  String? grade;
+  /// 保存した学校（文字。未設定は null）
+  final String? storedSchool;
+
+  /// 保存した学年（[gradeYear] 年度の時点。[kGrades] のどれか。未設定は null）
+  final String? storedGrade;
+
+  /// [storedGrade] が何年度の時点か（年度の無い今のデータは 2026 年度として読む）
+  final int gradeYear;
+
+  /// 学年を自動で上げない（児童ごと）
+  final bool noAutoAdvanceGrade;
+
+  /// 進学しても学校は変わらない（義務教育学校など。児童ごと）
+  final bool keepSchoolOnAdvance;
+
+  /// 今の年度までに上がった年数（「その他」・自動で上げない児童は 0）
+  int get gradeSteps {
+    final g = storedGrade;
+    if (g == null || noAutoAdvanceGrade || !SchoolYear.ladder.contains(g)) return 0;
+    final d = SchoolYear.current - gradeYear;
+    return d < 0 ? 0 : d;
+  }
+
+  /// 今の年度の学年（卒業した児童は null。[gradeLabel] は「卒業」）
+  String? get grade {
+    final g = storedGrade;
+    if (g == null) return null;
+    return SchoolYear.advance(g, gradeSteps);
+  }
+
+  /// 高3 の次の年度になった（利用が続くかを確かめる）
+  bool get isGraduated => storedGrade != null && gradeSteps > 0 && grade == null;
+
+  /// 画面に出す学年（卒業は「卒業」）
+  String? get gradeLabel => isGraduated ? '卒業' : grade;
+
+  /// 小学校 → 中学校、中学校 → 高校に進んだので、学校の確認が要る（学校は未設定として扱う）
+  bool get needsSchoolCheck =>
+      !keepSchoolOnAdvance &&
+      !isGraduated &&
+      gradeSteps > 0 &&
+      SchoolYear.crossesStage(storedGrade!, gradeSteps);
+
+  /// 今の学校（進学して学校の確認が要るときは null）
+  String? get school => needsSchoolCheck ? null : storedSchool;
+
+  /// 進学する前の学校（学校の確認が要るときだけ）
+  String? get previousSchool => needsSchoolCheck ? storedSchool : null;
 
   /// 学年の選択肢（小1〜小6、中1〜中3、高1〜高3、その他）
   static const List<String> kGrades = [
@@ -144,9 +192,15 @@ class Customer {
     List<String?>? transportLocationLabels,
     this.usualPickupIndex,
     this.usualNoPickup = false,
-    this.school,
-    this.grade,
-  })  : id = id ?? const Uuid().v4(),
+    String? school,
+    String? grade,
+    int? gradeYear,
+    this.noAutoAdvanceGrade = false,
+    this.keepSchoolOnAdvance = false,
+  })  : storedSchool = school,
+        storedGrade = grade,
+        gradeYear = gradeYear ?? SchoolYear.current,
+        id = id ?? const Uuid().v4(),
         regularDays = regularDays ?? [],
         transportLocations = transportLocations ?? [],
         createdAt = createdAt ?? DateTime.now(),
@@ -374,7 +428,11 @@ class Customer {
     bool clearUsualPickup = false,
     String? school,
     String? grade,
+    bool? noAutoAdvanceGrade,
+    bool? keepSchoolOnAdvance,
   }) {
+    // 学校か学年を変えたときは今の年度の値で保存し直す。変えないときは保存の値のまま
+    final rebase = school != null || grade != null;
     return Customer(
       id: id,
       name: name ?? this.name,
@@ -412,8 +470,11 @@ class Customer {
           ? null
           : (usualPickupIndex ?? this.usualPickupIndex),
       usualNoPickup: usualNoPickup ?? this.usualNoPickup,
-      school: school ?? this.school,
-      grade: grade ?? this.grade,
+      school: rebase ? (school ?? this.school) : storedSchool,
+      grade: rebase ? (grade ?? this.grade) : storedGrade,
+      gradeYear: rebase ? null : gradeYear,
+      noAutoAdvanceGrade: noAutoAdvanceGrade ?? this.noAutoAdvanceGrade,
+      keepSchoolOnAdvance: keepSchoolOnAdvance ?? this.keepSchoolOnAdvance,
     );
   }
 
@@ -431,6 +492,9 @@ class Customer {
   static const String fUsualNoPickup = 'usualNoPickup';
   static const String fSchool = 'school';
   static const String fGrade = 'grade';
+  static const String fGradeYear = 'gradeYear';
+  static const String fNoAutoAdvanceGrade = 'noAutoAdvanceGrade';
+  static const String fKeepSchoolOnAdvance = 'keepSchoolOnAdvance';
 
   /// 業務データの項目（記録欄・日時を除く）。差分の比較にも使う。
   Map<String, dynamic> toFirestoreData() => {
@@ -463,8 +527,12 @@ class Customer {
         fIsActive: isActive,
         fUsualPickupIndex: usualPickupIndex,
         fUsualNoPickup: usualNoPickup,
-        fSchool: school,
-        fGrade: grade,
+        fSchool: storedSchool,
+        fGrade: storedGrade,
+        // 学年が無ければ年度も持たない
+        fGradeYear: storedGrade == null ? null : gradeYear,
+        fNoAutoAdvanceGrade: noAutoAdvanceGrade,
+        fKeepSchoolOnAdvance: keepSchoolOnAdvance,
       };
 
   factory Customer.fromFirestore(String id, Map<String, dynamic> d) {
@@ -515,6 +583,10 @@ class Customer {
       usualNoPickup: d[fUsualNoPickup] == true,
       school: readString(d[fSchool]),
       grade: normalizeGrade(readString(d[fGrade])),
+      // 年度の無い今のデータ（2026-12-05 より前）は 2026 年度の学年として読む（書き換えない）
+      gradeYear: d[fGradeYear] is num ? (d[fGradeYear] as num).toInt() : SchoolYear.legacyYear,
+      noAutoAdvanceGrade: d[fNoAutoAdvanceGrade] == true,
+      keepSchoolOnAdvance: d[fKeepSchoolOnAdvance] == true,
     );
   }
 }

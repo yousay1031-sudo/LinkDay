@@ -73,6 +73,10 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
   /// 学校（登録済みの学校名から選ぶか、新しく打つ）・学年（2026-12-02）
   late final TextEditingController _schoolCtrl;
   String? _grade;
+
+  /// 学年を自動で上げない・進学しても学校は変わらない（段2 の 3）
+  bool _noAutoAdvance = false;
+  bool _keepSchool = false;
   late final TextEditingController _transport1Ctrl;
   late final TextEditingController _transport2Ctrl;
   late final TextEditingController _transport3Ctrl;
@@ -117,6 +121,8 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     _notesCtrl = TextEditingController(text: c?.notes ?? '');
     _schoolCtrl = TextEditingController(text: c?.school ?? '');
     _grade = c?.grade;
+    _noAutoAdvance = c?.noAutoAdvanceGrade ?? false;
+    _keepSchool = c?.keepSchoolOnAdvance ?? false;
     _transport1Ctrl = TextEditingController(
         text: c != null && c.transportLocations.isNotEmpty
             ? c.transportLocations[0]
@@ -542,8 +548,13 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
           transportLocationLabels: locLabels,
           usualPickupIndex: usualIndex,
           usualNoPickup: usualNone,
-          school: _schoolOrNull,
-          grade: _grade,
+          // 学校も学年も変えていなければ保存の値のまま（進学で学校の確認が要る印を消さない）。
+          // 変えたときは今の年度の学年として保存する（段2 の 3）
+          school: _schoolGradeUnchanged ? widget.customer!.storedSchool : _schoolOrNull,
+          grade: _schoolGradeUnchanged ? widget.customer!.storedGrade : _grade,
+          gradeYear: _schoolGradeUnchanged ? widget.customer!.gradeYear : null,
+          noAutoAdvanceGrade: _noAutoAdvance,
+          keepSchoolOnAdvance: _keepSchool,
         );
         await CustomerService.instance.updateCustomer(updated);
       } else {
@@ -581,6 +592,8 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
           usualNoPickup: usualNone,
           school: _schoolOrNull,
           grade: _grade,
+          noAutoAdvanceGrade: _noAutoAdvance,
+          keepSchoolOnAdvance: _keepSchool,
         );
         await CustomerService.instance.addCustomer(customer);
       }
@@ -868,6 +881,12 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
 
   // ── セクション: 学校・学年（2026-12-02）─────────────────────────────
 
+  /// 編集で学校・学年を変えていない
+  bool get _schoolGradeUnchanged {
+    final c = widget.customer;
+    return c != null && _schoolOrNull == c.school && _grade == c.grade;
+  }
+
   String? get _schoolOrNull {
     final s = _schoolCtrl.text.trim();
     return s.isEmpty ? null : s;
@@ -911,9 +930,23 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
   }
 
   Widget _buildSchoolInfo() {
+    final c = widget.customer;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // 4 月の進級（段2 の 3）
+        if (c != null && c.needsSchoolCheck && _schoolGradeUnchanged)
+          _gradeNote(
+            const Key('customerSchoolCheckNote'),
+            '学校の確認が必要です（${c.grade} に進学。前の学校: ${c.previousSchool ?? 'なし'}）。'
+            '新しい学校を入れてください。お迎え先も見直してください。',
+          ),
+        if (c != null && c.isGraduated && _schoolGradeUnchanged)
+          _gradeNote(
+            const Key('customerGraduatedNote'),
+            '高3 の次の年度になりました（卒業）。利用が続くか確かめてください。'
+            '続けるときは学年を選び直してください（「その他」も選べます）。',
+          ),
         TextFormField(
           key: const Key('customerSchoolField'),
           controller: _schoolCtrl,
@@ -949,9 +982,56 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
               ),
           ],
         ),
+        const SizedBox(height: 8),
+        // 白いカードの上でも押したときの波紋が見えるよう、透明の Material を挟む
+        Material(
+          type: MaterialType.transparency,
+          child: Column(children: [
+        CheckboxListTile(
+          key: const Key('customerNoAutoAdvance'),
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _noAutoAdvance,
+          title: const Text('学年を自動で上げない'),
+          subtitle: const Text('4 月 1 日に学年を上げません（学年はこの画面で直します）',
+              style: TextStyle(fontSize: 12)),
+          onChanged: (v) => setState(() => _noAutoAdvance = v ?? false),
+        ),
+        CheckboxListTile(
+          key: const Key('customerKeepSchool'),
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          value: _keepSchool,
+          title: const Text('進学しても学校は変わらない'),
+          subtitle: const Text('義務教育学校など。小6 → 中1、中3 → 高1 でも学校をそのままにします',
+              style: TextStyle(fontSize: 12)),
+          onChanged: (v) => setState(() {
+            _keepSchool = v ?? false;
+            // 学校の確認が要る児童: 前の学校をそのまま入れる
+            final prev = widget.customer?.previousSchool;
+            if (_keepSchool && _schoolCtrl.text.trim().isEmpty && prev != null) {
+              _schoolCtrl.text = prev;
+            }
+          }),
+        ),
+          ]),
+        ),
       ],
     );
   }
+
+  Widget _gradeNote(Key key, String text) => Container(
+        key: key,
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.warning.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: AppColors.warning.withValues(alpha: 0.5)),
+        ),
+        child: Text(text, style: const TextStyle(fontSize: 13)),
+      );
 
   // ── セクション2: 保護者情報 ──────────────────────────────────────────
 

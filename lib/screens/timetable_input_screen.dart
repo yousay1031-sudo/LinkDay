@@ -617,6 +617,8 @@ class _TimetableInputScreenState extends State<TimetableInputScreen> {
       );
 
   static String _missing(Customer c) {
+    if (c.isGraduated) return '卒業の学年・利用が続くか確かめてください';
+    if (c.needsSchoolCheck) return '進学したので学校の確認が必要';
     final noSchool = SchoolTimetable.normalizeName(c.school).isEmpty;
     final noGrade = c.grade == null;
     if (noSchool && noGrade) return '学校・学年なし';

@@ -382,8 +382,13 @@ class CustomerImportService {
                 transportLocationLabels: pickup.labels,
                 usualPickupIndex: pickup.usualIndex,
                 usualNoPickup: pickup.usualNone,
-                school: row.hasSchoolColumns ? c.school : dup.existing.school,
-                grade: row.hasSchoolColumns ? c.grade : dup.existing.grade,
+                // 学校・学年の列が無いファイルは、今の値（保存の値と年度）のまま。
+                // 列があれば今の年度の学年として読む（段2 の 3）
+                school: row.hasSchoolColumns ? c.school : dup.existing.storedSchool,
+                grade: row.hasSchoolColumns ? c.grade : dup.existing.storedGrade,
+                gradeYear: row.hasSchoolColumns ? null : dup.existing.gradeYear,
+                noAutoAdvanceGrade: dup.existing.noAutoAdvanceGrade,
+                keepSchoolOnAdvance: dup.existing.keepSchoolOnAdvance,
               );
               await CustomerService.instance.updateCustomer(merged);
               overwritten++;
