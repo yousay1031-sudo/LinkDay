@@ -632,7 +632,7 @@
 ## S8-0. 前提と注意
 
 - **反映するのはアプリ（Hosting）だけ。ルール・索引・Functions の反映は要らない**（`git diff b15a736 -- firestore.rules firestore.indexes.json firebase.json functions/src` が空）。
-  - ルールを変えない理由：新しい 2 つのコレクション（`schools`・`schoolDayChoices`）は、事業所の下の汎用のルール（`facilities/{事業所}/{コレクション}/{文書}`。所属している職員が、担当者の記録 `updatedAt`・`updatedByStaffName` などを付けて書ける）で読み書きできる。顧客・予定・設定に足した項目は、ルールが項目の名前を絞っていない。ルールのテスト（`tool/verify/test_rules.sh`）は変えずに全件通る。
+  - ルールを変えない理由：新しい 2 つのコレクション（`schools`・`schoolDayChoices`）は、事業所の下の汎用のルール（`facilities/{事業所}/{コレクション}/{文書}`。所属している職員が、担当者の記録 `updatedAt`・`updatedByStaffName` などを付けて書ける）で読み書きできる。顧客・予定・設定に足した項目は、ルールが項目の名前を絞っていない。ルールのテスト（`test_rules/rules.test.mjs`）に、新しい 2 つのコレクションと足した項目が担当者の記録付きで書けること・記録が無いと拒否されること・ほかの事業所は読めない・書けないことの確かめを足した（9a8907f。全件通る）。
   - 新しい索引は要らない：`schoolDayChoices` は `date` の 1 項目の範囲で読む（1 項目の索引は自動）。
   - Functions（LINE の応募で予定に入れる処理）は、予定のお迎えの時刻・お迎えなしの項目を書かない・消さない。
 - **足したもの（既存の項目の名前と意味は変えていない）**：
