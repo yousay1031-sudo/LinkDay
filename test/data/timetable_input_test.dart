@@ -204,4 +204,9 @@ void main() {
     expect(_entry(_mon, 'a').pickupTime, isNull);
     expect(SchoolTimetable.normalizeName('未登録の架空小学校'), isNotEmpty);
   });
+
+  test('行の印は FNV-1a 32 ビット（ブラウザでも同じ値。ダミーデータの作成と同じ）', () {
+    expect(const TimetableRowKey('a', 'b').id, '294c7dd6');
+    expect(const TimetableRowKey('検証第一小学校', '小3').id, '4c8e1313');
+  });
 }

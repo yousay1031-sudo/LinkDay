@@ -85,9 +85,11 @@ class TimetableRowKey {
   /// 保存の名前に使う印（学校名と学年から作る。FNV-1a 32 ビット）
   String get id {
     var h = 0x811c9dc5;
+    // 掛け算は 2^53 を超えないように分ける（ブラウザでも同じ値になる）:
+    // h × 0x01000193 ≡ h × 0x193 + (h の下 8 ビット) × 2^24 （mod 2^32）
     for (final u in '$school|$grade'.codeUnits) {
-      h ^= u;
-      h = (h * 0x01000193) & 0xffffffff;
+      h = (h ^ u) % 0x100000000;
+      h = (h * 0x193 + (h % 0x100) * 0x1000000) % 0x100000000;
     }
     return h.toRadixString(16).padLeft(8, '0');
   }
