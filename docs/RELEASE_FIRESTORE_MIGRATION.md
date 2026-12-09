@@ -697,3 +697,94 @@
 - 学校の表を直したときに直すのは、今日より先の日で、時間割の入力で入れた予定だけ（今日の分は直さない）。
 - 日曜は時間割の入力に出さない。
 - 学年は 4 月 1 日に端末の時計で上がって見える（保存の値は変えない）。学校の確認が要る児童は、新しい学校を入れるか「進学しても学校は変わらない」を選ぶまで、学校が未設定として扱われる（時間割の入力では画面の下に出る）。
+
+# 本番への反映手順（ステップ9：保護者向け LINE の土台。段3-0）
+
+作成 2026-12-09。**作成時点では何も本番に反映していない**（deploy・LINE や Firebase のコンソールでの設定・main への反映は未実施）。実施は承認を得たうえで、人が行う。
+ステップ5（LINE の空き枠の応募）とステップ8をまだ反映していない場合は、それぞれを先に終えてから行う。
+この段では、保護者への新しい送信（週の入力の依頼・当日の確認）は**まだ無い**。今の空き枠のお知らせを、新しい「保護者ごとのつながり」で送るように変えるだけ。
+
+## S9-0. 前提と注意
+
+- **反映するのは、索引・ルール・Functions（4 つ）・アプリ（Hosting）。** 比べる元は `979d486`（`git diff 979d486 -- firestore.rules firestore.indexes.json functions/src`）。
+- **足したもの（既存の項目の名前と意味は変えていない）**：
+  - `facilities/{事業所}/lineContacts/{連絡先の印}` … 保護者 1 人に 1 文書。`lineUserId`（**生の LINE の ID はここだけ**）・`childIds`（つながっている児童）・`blocked`・`linkedAt`・`updatedAt`。連絡先の印は LINE の ID をチャネルシークレットで HMAC-SHA256 にした先頭 32 桁（元に戻せない）。**ルールで誰も読めない・書けない**（Functions だけ）。
+  - `facilities/{事業所}/lineLinkStatus/{児童}` … 児童ごとの「連携しているか」。`linked`・`contactCount`・`contacts`（連絡先の印・連携した日・ブロック中か）。職員は読める・書けない。
+  - `facilities/{事業所}/lineMessageLog/{…}` … 送ったもの・返事の履歴（種類・児童・連絡先の印・結果・時刻。**生の ID と文面は持たない**）。職員は読める・書けない。索引（`customerIds` を含む × `at` の新しい順）を足した。
+  - `facilities/{事業所}/lineUsage/{YYYY-MM}` … 月の通数（日本時間の月）。`count`・`limit`・`stoppedAt`。職員は読める・書けない。
+  - `facilities/{事業所}/lineSendMarks/{回}` … 10 分ごとの処理の「送る回の印」（2 度送らないため）。職員は読める・書けない。段3-0 ではできない（送るものが無い）。
+  - 設定 `facilities/{事業所}/settings/app` の `lineAutomation` … 自動送信の設定（使うか・曜日と時刻・再送・期日・文面・月の上限）。職員が担当者の記録を付けて書く（今までの設定と同じ）。Functions は読むたびに丸め直す。
+  - `linking_codes/{コード}.facilityId` … 新しいアプリが付ける。ルール：所属と違う事業所のコードは読めない・作れない・消せない（事業所の無い古いコードは今までどおり）。
+- **Functions**：
+  - `sendVacancyNotice`（変える）… **アプリから渡された LINE の ID は使わない。** 所属の事業所の在籍中の児童だけに、`lineLinkStatus` → `lineContacts`（ブロック中を除く）から送り先を引く。つながりが無い児童だけ、古い形（`line_linkage/{児童}` → 顧客の `lineUserId`）を予備として使う。保護者ごとに 1 通（きょうだいは児童ごとのボタン）。月の上限を超えそうなら送らずに止める。
+  - `lineWebhook`（変える）… 連携コードを受けたら `lineContacts` と `lineLinkStatus` に書く（同じ保護者の 2 人目の児童は足す・2 人目の保護者は上書きしない）。事業所の無い古いコードは、その児童のいる事業所が 1 つに決まればそこへ。決まらなければ今までどおり `line_linkage` に書く。ブロック（unfollow）・解除（follow）を連絡先に書く。応募のボタンは押した保護者の連絡先と児童で確かめる。
+  - `lineUnlink`（新しい。Callable・秘密情報なし）… 職員がアプリから連携を外す（つながりはアプリから書けないため）。
+  - `lineTick`（新しい。**10 分ごとの定時の処理**・日本時間・秘密情報なし）… 段3-0 では送るものが無く、事業所を回るだけ（Firestore の読みが 10 分ごとに事業所の数 + 1 回ほど）。**Cloud Scheduler の仕事が 1 つできる**（Cloud Scheduler API の有効化が要る。料金は無料枠の範囲の見込み）。
+- **アプリ**：顧客の編集の LINE の ID の入力欄と「連携状況を同期」をやめ、保護者ごとの連携の状態（保護者 N人・ブロック中・古い形）と、保護者ごとの「外す」を出す。空き枠のお知らせの一覧は「LINE 連携済み（保護者 N人）」。設定に「保護者への LINE の自動送信」（保存まで）。ホームに、月の通数が上限の 9 割を超えた・止めたときだけ知らせが出る。
+- **本番の連携のデータは 0 件の想定**（`line_linkage` と顧客の `lineUserId`）。あっても、つながりが無い児童は古い形で今までどおり送れる（予備）。
+
+## S9-1. 反映前の確認（作業用ブランチの最終版で）
+
+1. `flutter analyze`（56 件以内）と `flutter test`（全件通過）。
+2. `cd functions && npm ci && npm test`（全件通過）。
+3. ルールテスト：`tool/verify/test_rules.sh`（全件通過）。
+4. エミュレータで：`tool/verify/line_base_emulator.cjs`（引数なし）と `tool/verify/line_claim_emulator.cjs` がすべて OK（VERIFY_ENV.md §1.8）。
+5. **コンソールで今の連携の数を確かめる**（読むだけ）：Firestore の `line_linkage` の文書の数。0 でなければ、反映の前に相談する（古い形のまま送れるが、保護者ごとの管理にするには連携し直しが要る）。
+
+## S9-2. 反映の順番（この順で。途中で止まっても古いアプリが壊れない順）
+
+1. **索引**：`firebase deploy --only firestore:indexes --project linkday-proud`。コンソール → Firestore → 索引で `lineMessageLog` の索引が「有効」になるまで待つ（今は使っていない。次の段の履歴の画面で使う）。
+2. **ルール**：`firebase deploy --only firestore:rules --project linkday-proud`。
+   - **Functions より先に。** 先に Functions を反映すると、ルールが古い間は `lineContacts`（生の LINE の ID）が事業所の汎用のルールで職員に読めてしまう。
+   - 古いアプリへの影響：無い（古いアプリは新しいコレクションを使わない。事業所の無い連携コードは今までどおり作れる・読める）。
+3. **Functions（この 4 つだけ）**：
+   ```bash
+   firebase deploy --only functions:sendVacancyNotice,functions:lineWebhook,functions:lineUnlink,functions:lineTick --project linkday-proud
+   ```
+   - 初めての定時の処理なので、Cloud Scheduler API を有効にするか聞かれたら有効にする（Blaze のプランは既に使っている）。
+   - **Hosting より先に。** 新しいアプリは LINE の ID を渡さないので、古い `sendVacancyNotice` では送れない。連携を外すときに `lineUnlink` が要る。
+   - 古いアプリへの影響：空き枠のお知らせは送れる（アプリの渡す LINE の ID は使わないが、古い形の連携から同じ宛先を引く）。**古いアプリで発行した連携コード（事業所なし）で新しくつないだ児童は、古いアプリでは「未連携」に見え、送れない**（古いアプリは顧客の `lineUserId` を見て送るかを決めるため）。だから次の 4 で全端末を開き直すまで、**連携コードを新しく配らない**。
+4. **アプリ（Hosting）**：通常ビルド（`flutter build web --release`。`LINKDAY_VERIFY` は付けない）を `firebase deploy --only hosting --project linkday-proud`。**事業所のすべての端末でアプリを開き直す（再読み込み）。** そのあとで連携コードを配る。
+5. 自動送信は**使わない設定のまま**（既定）。段3-0 では使うにしても送るものが無い。
+
+## S9-3. LINE と Firebase のコンソールでの作業（人が行う）
+
+1. **LINE Official Account Manager** → 設定 → 応答設定：応答メッセージは「オフ」、Webhook は「オン」のまま（今と同じ。変えない）。
+2. **LINE Developers** → Messaging API のチャネル：Webhook の URL は今の `lineWebhook` のまま（関数の名前を変えていないので変えない）。「検証」を押して成功すること。**チャネルシークレットを作り直さない**（作り直すと連絡先の印が全部変わり、つながりを引けなくなる）。
+3. **LINE Official Account Manager** → 料金プラン：ライトプラン（月 5,000 通）であることを確かめる。アプリの月の上限（既定 4,500）は、これより少なくしておく。
+4. **Firebase コンソール** → Functions：4 つが正常で、ほかの関数の更新日時が変わっていないこと。**Google Cloud コンソール → Cloud Scheduler**：`firebase-schedule-lineTick-…` が「10 分ごと・Asia/Tokyo」で有効。
+5. **Firebase コンソール** → Firestore → ルール：今の版になっていること（反映の日時）。
+
+## S9-4. 公開後の確認（人が確かめる項目）
+
+1. テスト用の家庭（職員の LINE）で、児童 A の連携コードを発行し、公式アカウントに送る →「連携が完了しました」。アプリの顧客の編集に「連携済み」「保護者 1」。
+2. 同じ LINE から、きょうだいの児童 B のコードを送る → B も「連携済み」。別の職員の LINE から A のコードをもう一度発行して送る → A が「連携済み（保護者 2人）」。
+3. 欠席から空き枠のお知らせを出す（A と B が対象）→ 同じ LINE には 1 通だけ届き、「A さんで応募」「B さんで応募」の 2 つのボタン。B で押すと B が予定に入る。
+4. 設定 →「保護者への LINE の自動送信」で、今月の通数が増えていること。値を直して保存し、開き直しても残ること。
+5. 顧客の編集で保護者 1 人を「外す」→ その保護者には次から届かない。
+6. コンソール → Firestore で `lineLinkStatus`・`lineMessageLog`・`lineUsage` に生の LINE の ID が無いこと（`lineContacts` だけにある）。
+7. Functions のログで `[lineTick] done` が 10 分ごとに出ていること（`due: 0`）。
+
+## S9-5. 戻し方（止まった場所ごと）
+
+- **1（索引）の後で止める**：そのままでよい（使っていない索引は害が無い）。消すなら索引の画面から。
+- **2（ルール）の後で止める**：そのままでよい（古いアプリ・古い Functions で問題ない）。**ルールは戻さない方がよい**：戻すと `lineContacts`（生の LINE の ID）が職員に読める状態になる。
+- **3（Functions）の後で止める・戻す**：
+  1. 先に Hosting を戻していない（古いアプリの）状態なら、`979d486` の `functions/` で `sendVacancyNotice` と `lineWebhook` を反映し直す。新しい 2 つは `firebase functions:delete lineTick lineUnlink --region asia-northeast1 --project linkday-proud` で消す（定時の処理の仕事も消える）。
+  2. 新しい形でつないだ保護者（`lineContacts`）には、古い Functions では送れない（古い Functions は `line_linkage` と顧客の `lineUserId` しか見ない）。連携コードを配る前（S9-2 の 3 と 4 の間）なら影響は無い。
+- **4（アプリ）の後で戻す**：**Hosting を先に戻し、そのあと Functions を戻す**（新しいアプリは LINE の ID を渡さないので、古い Functions とは組み合わせられない）。Hosting はリリース履歴から 1 つ前に戻す。データは消さなくてよい（古い版は新しいコレクションと `lineAutomation` を読まない）。
+
+## S9-6. 古い形の連携（`line_linkage`・顧客の `lineUserId`）の片付けの案（今回は消さない）
+
+1. **今**：残す。予備として送るのに使う。アプリは顧客の `lineUserId` を、表示（「連携済み（古い形）」）と送れるかの判断にだけ使い、手では入れられない。
+2. **全端末を開き直し、新しい連携コードを配り終えたら**（S9-2 の 4 の後、目安 1 か月）：コンソールで `line_linkage` の数と、`lineUserId` のある顧客の数を確かめる。0 なら次の 3 へ。0 でなければ、その家庭に新しいコードを送ってもらい、つながったら職員が「連携をすべて解除」で古い形を消す（`line_linkage` と顧客の `lineUserId` を消す。新しいつながりも外れるので、解除の後にもう一度コードを送ってもらう）。
+3. **次の段（3-C 以降）で**：Functions の予備の読み（`line_linkage`・顧客の `lineUserId`）と、事業所の無い連携コードの受け入れをやめる。**同時に**ルールを締める：`line_linkage` は読み書きとも不可、`linking_codes` は `facilityId` 必須。顧客の `lineUserId` の項目は、取り込み・書き出しから外す。
+4. 最上位の `line_linkage` の文書は、3 の反映の後にコンソールから消す（0 件なら不要）。
+
+## S9-7. 既知の制限・残る事項
+
+- **月の通数は事業所ごとに数える**（1 事業所 = 1 つの LINE 公式アカウントの想定）。複数の事業所で 1 つの公式アカウントを使うなら、数え方を変える必要がある（相談）。数えるのは Functions が送ったもの（push）だけ。返事（reply）は数えない（LINE の料金でも数えない）。送れなかったものは数えない。
+- 上限で止めたときは、ホームに知らせが出る。止めた空き枠のお知らせは「送信済み」の記録を残さないので、上限を上げればもう一度送れる。応募の確定・「埋まりました」・施設側の通知も上限で止まる（ボタンへの返事は reply なので届く）。
+- 施設側の通知（管理者の LINE）は、今までどおり設定の `adminLineUserId`（生の ID）を使う（設定の文書にあるので職員は読める。今回は変えていない。次の段で管理者も連絡先の形にする案）。
+- 10 分ごとの処理は、段3-0 では何も送らない。止まっていた間の回は 180 分以内なら送る作り（次の段で使う）。
+- 検証環境では Functions エミュレータに LINE の関数を読み込まないので、アプリの画面から送る・外す操作は、エミュレータで Functions を直接呼ぶ道具（`line_base_emulator.cjs`）とテストで確かめた。本物の LINE には一度も送っていない。
