@@ -98,6 +98,16 @@ tool/verify/stop_emulators.sh
 - 確認の記録（`dayConfirmations`）はルールでは消せない。確かめ直すときは、エミュレータの管理者の権限（`Authorization: Bearer owner` の REST）で消すか、`seed.mjs --reset` で始めからやり直す。
 - 翌日の出席管理・送迎計画を確かめるときは、ブラウザの時計を翌日にする（自動操作では、ページを読み込む前に `Date` を差し替えた）。時計をずらして開いた出席管理は、その日の出席の記録を作るので、確かめた後に消しておく。
 
+## 1.8 段3-0（保護者向け LINE の土台。2026-12-09 追加）
+
+- 道具 `tool/verify/line_base_emulator.cjs`（Functions の本体をエミュレータの Firestore につないで直接呼ぶ。LINE への送信は `setLineApiForTest` で記録するだけ。`demo-` のプロジェクト・ループバックだけ。`block_external.cjs` を `NODE_OPTIONS` で読み込む）。先に `npm --prefix functions run build`。
+  - 引数なし: 別のプロジェクト `demo-linkday-line-base`（検証データには触れない）で、連携コード → 保護者ごとのつながり（きょうだい・保護者 2 人・事業所の違うコード）→ 空き枠のお知らせ（アプリが渡した LINE の ID を使わない・きょうだいは 1 通で児童ごとのボタン）→ 月の通数の上限（3 通にして止まること）→ 応募 → ブロック → 外す → 履歴に生の ID が無い → 10 分ごとの処理（時刻を進めて呼ぶ）→ 送る回の印（本物の create で 2 度目が断られる）を通す。
+  - `LINKDAY_LINE_PROJECT=demo-linkday … --app`: 検証データの事業所で、ダミーの保護者（形式だけの架空の LINE の ID）を連携コードの処理からつなぐ。児童の ID の順で先頭から、きょうだい（同じ保護者に 2 人）・保護者 2 人・ブロック中・古い形の連携（`line_linkage` と顧客の `lineUserId`）を作る。名前は出力に出る（ダミーの名前）。
+  - `… --app-usage <通数>`: 今月の通数を書く（4,050 以上でホームに知らせが出る。4,500 以上で「止めた」。0 で消す）。
+  - `… --tick <ISO の時刻>`: 10 分ごとの処理をその時刻として 1 回呼ぶ（段3-0 では送るものは無い）。
+- Functions エミュレータには LINE の関数を読み込まないまま（アプリの画面から空き枠のお知らせを送る・連携を外す操作は、検証環境では Functions に届かない。今までと同じ）。
+- 新しいルールを読み込むには、エミュレータを起動し直す（`stop_emulators.sh` → `start_emulators.sh`）。`check_rules_loaded.mjs` で今のルールで判定していることを確かめる。
+
 ## 2. 本番へ誤接続しない仕組み
 - 切替は `--dart-define=LINKDAY_VERIFY=true`（コンパイル時。debug 限定ではなく release/profile 可）。通常ビルドは `const false` で検証コードは tree-shake される。
 - プロジェクトIDは `demo-*` 必須・`linkday-proud` 拒否・ホストはループバックのみ（`VerifyConfig.validate`）。
