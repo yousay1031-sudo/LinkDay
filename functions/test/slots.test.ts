@@ -174,11 +174,13 @@ describe('claimSlot: 先着1名の確定', () => {
     expect(['child_a', 'child_b']).toContain(claimed.customerId);
 
     // 確定者が 1 名であることを後続の claim で確認する
+    // （段3-0: 押した保護者の印が、通知を受けた児童の印と合うことも確かめるようになったので、
+    //   もう一方の児童の保護者として押す）
+    const other = claimed.customerId === 'child_a' ? 'child_b' : 'child_a';
     const third = await claimSlot(db.asFirestore(), {
       slotId: SLOT_ID,
-      customerId:
-        claimed.customerId === 'child_a' ? 'child_b' : 'child_a',
-      lineUserIdHash: hashLineUserId(UID_C, SECRET),
+      customerId: other,
+      lineUserIdHash: hashLineUserId(other === 'child_a' ? UID_A : UID_B, SECRET),
       linkCode: 'CODE01',
     });
     expect(third.outcome).toBe('already_filled');

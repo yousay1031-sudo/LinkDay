@@ -520,6 +520,9 @@ describe('通知を送るとき: 事業所は送った職員の所属から決�
 
   test('空き枠と通知の記録に、所属の事業所が書かれる（入力の値は使わない）', async () => {
     db.seed('memberships', 'staff-uid', {facilityId: FAC});
+    // 段3-0: 送り先は Functions がつながりから引く（ここでは古い形の連携）
+    db.seed('line_linkage', 'a1', {customerId: 'a1', lineUserId: UID_A});
+    seedCustomer(db, 'a1');
     await handleSendVacancyNotice(
       req(
         {

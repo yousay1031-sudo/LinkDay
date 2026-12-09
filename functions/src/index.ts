@@ -8,6 +8,10 @@
  *  - lineWebhook (HTTPS, asia-northeast1)
  *      LINE からの webhook（follow / 連携コード受付 / Day 13: 応募 postback）。
  *      署名検証必須。
+ *  - lineUnlink (Callable, asia-northeast1)
+ *      段3-0: 職員が児童と保護者の LINE のつながりを外す。所属必須。
+ *  - lineTick (定時。10 分ごと・Asia/Tokyo)
+ *      段3-0: 保護者への自動送信の骨組み。送る時刻は事業所の設定から毎回読む（段3-0 では送るものは無い）。
  *  - claimStaffMembership / onStaffAccessChanged / onStaffAccountChanged
  *      ステップ2: 職員の個人アカウント（Google）の所属を付ける・外す。
  *      LINE とは別のファイル（./account）。秘密情報は使わない。
@@ -20,6 +24,7 @@ import {initializeApp, getApps} from 'firebase-admin/app';
 import {getFirestore} from 'firebase-admin/firestore';
 import {onCall, onRequest} from 'firebase-functions/v2/https';
 import {setGlobalOptions} from 'firebase-functions/v2';
+import {onSchedule} from 'firebase-functions/v2/scheduler';
 
 import {
   LINE_CHANNEL_ACCESS_TOKEN,
@@ -28,6 +33,8 @@ import {
 } from './config';
 import {handleSendVacancyNotice} from './sendVacancyNotice';
 import {handleLineWebhook} from './lineWebhook';
+import {handleLineUnlink} from './lineUnlink';
+import {runLineTick} from './lineTick';
 
 if (getApps().length === 0) {
   initializeApp();
@@ -72,6 +79,30 @@ export const lineWebhook = onRequest(
       LINE_CHANNEL_SECRET.value(),
       LINE_CHANNEL_ACCESS_TOKEN.value()
     );
+  }
+);
+
+/** 段3-0: 児童と保護者の LINE のつながりを外す（Callable。秘密情報は使わない） */
+export const lineUnlink = onCall(
+  {region: REGION, cors: true, timeoutSeconds: 30, memory: '256MiB'},
+  async (req) => handleLineUnlink(req, getFirestore())
+);
+
+/**
+ * 段3-0: 10 分ごとの定時の処理（Cloud Scheduler の仕事は 1 つ。日本時間）。
+ * 段3-0 では送るものが無いので、秘密情報は渡さない（送る段で secrets を足す）。
+ */
+export const lineTick = onSchedule(
+  {
+    schedule: 'every 10 minutes',
+    timeZone: 'Asia/Tokyo',
+    region: REGION,
+    timeoutSeconds: 300,
+    memory: '256MiB',
+    retryCount: 0,
+  },
+  async () => {
+    await runLineTick(getFirestore(), new Date());
   }
 );
 

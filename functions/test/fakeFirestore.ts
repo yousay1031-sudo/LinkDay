@@ -63,6 +63,16 @@ export class FakeFirestore {
       // where().limit().get() の最小実装（line_linkage の逆引き用）
       where: (field: string, op: string, value: unknown) =>
         this.query(col, [{field, op, value}]),
+      // 段3-0: listDocuments() の最小実装。文書そのものが無く、下の保存先だけがある文書も返す
+      listDocuments: async () => {
+        const ids = new Set<string>(col.keys());
+        for (const key of this.store.keys()) {
+          if (!key.startsWith(`${name}/`)) continue;
+          const rest = key.slice(name.length + 1).split('/');
+          if (rest.length >= 2 && (this.store.get(key)?.size ?? 0) > 0) ids.add(rest[0]);
+        }
+        return [...ids].sort().map((id) => ({id}));
+      },
     };
   }
 

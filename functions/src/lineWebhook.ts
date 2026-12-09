@@ -20,6 +20,49 @@ import {COLLECTIONS} from './config';
 import {lineApi, maskUserId} from './line/client';
 import {verifyLineSignature} from './line/signature';
 import {handleSlotPostback} from './slotPostback';
+import {hashLineUserId} from './slots';
+import {facilityCol} from './config';
+import {
+  findFacilityOfCustomer,
+  linkChild,
+  listFacilityIds,
+  setContactBlocked,
+} from './line/contacts';
+import {writeLineLog} from './line/usage';
+
+/**
+ * 段3-0: 保護者のブロック（unfollow）・ブロックの解除（follow）を、つながっている事業所の連絡先に書く。
+ * 連絡先の無い事業所には何も書かない。失敗しても webhook は止めない。
+ */
+async function markBlocked(
+  db: Firestore,
+  lineUserId: string,
+  channelSecret: string | undefined,
+  blocked: boolean
+): Promise<void> {
+  if (!channelSecret || lineUserId.length === 0) return;
+  try {
+    const contactId = hashLineUserId(lineUserId, channelSecret);
+    const now = new Date();
+    for (const f of await listFacilityIds(db)) {
+      const had = await setContactBlocked(db, {facilityId: f, contactId, blocked, now});
+      if (had) {
+        await writeLineLog(db, f, {
+          direction: 'in',
+          kind: blocked ? 'unfollow' : 'follow',
+          customerIds: [],
+          contactId,
+          status: blocked ? 'blocked' : 'unblocked',
+          at: now,
+        });
+      }
+    }
+  } catch (e) {
+    logger.warn('[lineWebhook] block state update failed', {
+      error: e instanceof Error ? e.message : String(e),
+    });
+  }
+}
 
 /**
  * HTTP レスポンスの最小インターフェース
@@ -148,6 +191,7 @@ export async function processWebhookEvents(
 
     if (ev.type === 'follow') {
       if (replyToken) await api.replyText(accessToken, replyToken, MSG_FOLLOW);
+      await markBlocked(db, lineUserId, channelSecret, false);
       logger.info('[lineWebhook] follow', {
         lineUserId: maskUserId(lineUserId),
       });
@@ -161,6 +205,7 @@ export async function processWebhookEvents(
     }
 
     if (ev.type === 'unfollow') {
+      await markBlocked(db, lineUserId, channelSecret, true);
       logger.info('[lineWebhook] unfollow', {
         lineUserId: maskUserId(lineUserId),
       });
@@ -264,13 +309,65 @@ export async function processWebhookEvents(
         continue;
       }
 
-      // 連携保存（customerId を doc id にし、1児童1連携を保証）
-      await db.collection(COLLECTIONS.lineLinkage).doc(customerId).set({
-        customerId,
-        lineUserId,
-        linkedAt: new Date(),
-        linkedBy: 'line_webhook',
-      });
+      // 段3-0: 連携コードに書かれた事業所（無い古いコードは、児童がいる事業所を探す）の
+      // 保護者ごとのつながりに入れる。同じ保護者の 2 人目の児童は一覧に足し、
+      // 2 人目の保護者は別の文書にする（上書きしない）。
+      const codeFacility =
+        typeof data.facilityId === 'string' && data.facilityId.length > 0
+          ? data.facilityId
+          : null;
+      let facilityId: string | null = codeFacility;
+      if (codeFacility !== null) {
+        const cs = await db
+          .collection(facilityCol(codeFacility, 'customers'))
+          .doc(customerId)
+          .get();
+        if (!cs.exists) {
+          // コードの事業所にいない児童（書き換えられたコードなど）はつながない
+          if (replyToken) {
+            await api.replyText(accessToken, replyToken, MSG_WRONG_CODE);
+          }
+          logger.warn('[lineWebhook] code facility mismatch', {code});
+          out.push({
+            type: 'message',
+            handled: true,
+            reply: MSG_WRONG_CODE,
+            linkedCustomerId: null,
+          });
+          continue;
+        }
+      } else {
+        facilityId = await findFacilityOfCustomer(db, customerId);
+      }
+
+      if (facilityId !== null && channelSecret) {
+        const contactId = hashLineUserId(lineUserId, channelSecret);
+        const now = new Date();
+        const r = await linkChild(db, {
+          facilityId,
+          customerId,
+          lineUserId,
+          contactId,
+          now,
+        });
+        await writeLineLog(db, facilityId, {
+          direction: 'in',
+          kind: 'link',
+          customerIds: [customerId],
+          contactId,
+          status: r.added ? 'linked' : 'already_linked',
+          at: now,
+        });
+      } else {
+        // 事業所が分からない古いコード（どの事業所にも児童がいない・複数にいる）・
+        // チャネルシークレットが無いときだけ、今までどおり最上位の line_linkage に書く
+        await db.collection(COLLECTIONS.lineLinkage).doc(customerId).set({
+          customerId,
+          lineUserId,
+          linkedAt: new Date(),
+          linkedBy: 'line_webhook',
+        });
+      }
       // 使用済みコードは削除（使い回し防止）
       await db.collection(COLLECTIONS.linkingCodes).doc(code).delete();
 

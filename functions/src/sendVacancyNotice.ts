@@ -18,7 +18,7 @@ import * as logger from 'firebase-functions/logger';
 import type {Firestore} from 'firebase-admin/firestore';
 
 import {COLLECTIONS, clampSlotTtlHours} from './config';
-import {LINE_TEXT_MAX_LENGTH, lineApi, maskUserId} from './line/client';
+import {LINE_TEXT_MAX_LENGTH, maskUserId} from './line/client';
 import {buildVacancyFlexMessage} from './slotMessage';
 import {
   appendNotified,
@@ -29,12 +29,26 @@ import {
   type NotifiedEntry,
 } from './slots';
 import {getValidMembership} from './account/membership';
+import {resolveRecipients} from './line/contacts';
+import {pushCounted} from './line/usage';
+
+/** 二重送信の記録（notification_logs/{日付}_{児童}） */
+const logRefOf = (db: Firestore, date: string, customerId: string) =>
+  db.collection(COLLECTIONS.notificationLogs).doc(`${date}_${customerId}`);
 
 /** 通知の宛先 1 件 */
 export interface Recipient {
   customerId: string;
+  /**
+   * 送り先の LINE の ID。段3-0 から、アプリから渡された値は使わない
+   * （[handleSendVacancyNotice] が事業所のつながりから引き直して入れる）。
+   */
   lineUserId: string;
   childName: string;
+  /** 段3-0: 連絡先の伏せた印（つながりから引いたとき） */
+  contactId?: string;
+  /** 段3-0: 送れない理由（連携していない・この事業所の児童ではない） */
+  unavailable?: 'not_linked' | 'not_enrolled';
 }
 
 /** Callable の入力 */
@@ -90,6 +104,8 @@ export interface SendVacancyNoticeOutput {
   duplicateCount: number;
   invalidCount: number;
   results: SendResultItem[];
+  /** 段3-0: 月の通数の上限に達して、送らずに止めたものがある */
+  quotaStopped?: boolean;
 }
 
 /** YYYY-MM-DD 形式か */
@@ -245,7 +261,6 @@ export async function runSendVacancyNotice(
    */
   facilityId?: string
 ): Promise<SendVacancyNoticeOutput> {
-  const api = lineApi();
   const results: SendResultItem[] = [];
 
   // ── Day 13: 応募ボタンを付けるかの判定
@@ -332,91 +347,158 @@ export async function runSendVacancyNotice(
     });
   }
 
+  // 段3-0: 同じ LINE の保護者（きょうだい）には 1 通にまとめて送る。保護者が 2 人の児童は 2 人とも送る。
+  // 二重送信の記録（notification_logs/{日付}_{児童}）は今までどおり児童ごとに 1 つ。生の LINE の ID は書かない。
+  const childOrder: string[] = [];
+  const childName = new Map<string, string>();
+  const groups = new Map<string, Recipient[]>();
   for (const r of input.recipients) {
-    // ── 1. 宛先形式の検証（誤送信防止）
-    if (!isValidLineUserId(r.lineUserId)) {
+    // ── 1. 宛先の確かめ（誤送信防止）
+    if (r.unavailable !== undefined || !isValidLineUserId(r.lineUserId)) {
+      if (childOrder.includes(r.customerId)) continue;
       results.push({
         customerId: r.customerId,
         childName: r.childName,
         status: 'invalid_line_user_id',
         httpStatus: null,
-        error: 'lineUserId の形式が不正です（U + 32桁英数字）。',
+        error:
+          r.unavailable === 'not_enrolled'
+            ? 'この事業所の在籍中の児童ではありません。'
+            : r.unavailable === 'not_linked' || r.lineUserId.length === 0
+              ? 'LINE が連携されていません。'
+              : 'lineUserId の形式が不正です（U + 32桁英数字）。',
       });
       continue;
     }
+    if (!childOrder.includes(r.customerId)) {
+      childOrder.push(r.customerId);
+      childName.set(r.customerId, r.childName);
+    }
+    const key = r.lineUserId.trim();
+    const g = groups.get(key) ?? [];
+    if (!g.some((x) => x.customerId === r.customerId)) g.push(r);
+    groups.set(key, g);
+  }
 
-    // ── 2. 冪等予約: ログ doc を create（既存なら二重送信として拒否）
-    const logId = `${input.date}_${r.customerId}`;
-    const logRef = db.collection(COLLECTIONS.notificationLogs).doc(logId);
-
+  // ── 2. 冪等予約: 児童ごとにログ doc を create（既存なら二重送信として外す）
+  const reserved = new Map<string, ReturnType<typeof logRefOf>>();
+  for (const customerId of childOrder) {
+    const ref = logRefOf(db, input.date, customerId);
     try {
-      await logRef.create({
+      await ref.create({
         date: input.date,
-        customerId: r.customerId,
-        childName: r.childName,
-        lineUserId: r.lineUserId,
+        customerId,
+        childName: childName.get(customerId) ?? '',
         status: 'pending',
         sentBy: uid,
         sentAt: new Date(),
         ...(facilityId ? {facilityId} : {}),
       });
+      reserved.set(customerId, ref);
     } catch (e) {
       // ALREADY_EXISTS → 既に送信済み（または送信中）
       logger.info('[sendVacancyNotice] duplicate blocked', {
         date: input.date,
-        customerId: r.customerId,
+        customerId,
       });
       results.push({
-        customerId: r.customerId,
-        childName: r.childName,
+        customerId,
+        childName: childName.get(customerId) ?? '',
         status: 'duplicate',
         httpStatus: null,
         error: 'この日付・児童には既に通知済みです。',
       });
-      continue;
     }
+  }
 
-    // ── 3. LINE push 送信
-    // 枠がある場合は応募ボタン付き Flex、無い場合は従来どおりテキスト。
-    const push = useSlot
-      ? await api.pushMessage(
-          accessToken,
-          r.lineUserId,
-          buildVacancyFlexMessage({
-            dateKey: input.date,
-            message: input.message,
-            slotId,
-            linkCode: slotCode,
-            expiresAt: slotExpiresAt,
-          })
-        )
-      : await api.pushText(accessToken, r.lineUserId, input.message);
-
-    const status: SendStatus = push.ok ? 'sent' : 'failed';
-    await logRef.set(
-      {
-        status,
-        httpStatus: push.httpStatus,
-        error: push.error ?? null,
-        sentAt: new Date(),
-      },
-      {merge: true}
-    );
-
+  // ── 3. LINE push 送信（保護者 1 人に 1 通。月の通数を数え、記録を書く）
+  // 枠がある場合は応募ボタン付き Flex（きょうだいは児童ごとのボタン）、無い場合は従来どおりテキスト。
+  const outcome = new Map<
+    string,
+    {ok: boolean; httpStatus: number | null; error: string | null; stopped: number; tried: number}
+  >();
+  let quotaStopped = false;
+  for (const [lineUserId, members] of groups) {
+    const kids = members.filter((m) => reserved.has(m.customerId));
+    if (kids.length === 0) continue;
+    const contactId =
+      kids[0].contactId ??
+      (channelSecret ? hashLineUserId(lineUserId, channelSecret) : null);
+    const push = await pushCounted(db, {
+      facilityId: facilityId ?? null,
+      accessToken,
+      lineUserId,
+      contactId,
+      customerIds: kids.map((k) => k.customerId),
+      kind: 'vacancy',
+      dateKey: input.date,
+      ref: useSlot ? slotId : null,
+      ...(useSlot
+        ? {
+            message: buildVacancyFlexMessage({
+              dateKey: input.date,
+              message: input.message,
+              slotId,
+              linkCode: slotCode,
+              expiresAt: slotExpiresAt,
+              children: kids.map((k) => ({customerId: k.customerId, name: k.childName})),
+            }),
+          }
+        : {text: input.message}),
+    });
+    if (push.quotaStopped) quotaStopped = true;
+    for (const k of kids) {
+      const o = outcome.get(k.customerId) ?? {
+        ok: false,
+        httpStatus: null,
+        error: null,
+        stopped: 0,
+        tried: 0,
+      };
+      o.tried++;
+      if (push.quotaStopped) {
+        o.stopped++;
+        if (!o.ok) o.error = push.error ?? null;
+      } else if (push.ok) {
+        o.ok = true;
+        o.httpStatus = push.httpStatus;
+        o.error = null;
+      } else if (!o.ok) {
+        o.httpStatus = push.httpStatus;
+        o.error = push.error ?? null;
+      }
+      outcome.set(k.customerId, o);
+    }
     logger.info('[sendVacancyNotice] push result', {
       date: input.date,
-      customerId: r.customerId,
-      lineUserId: maskUserId(r.lineUserId),
-      status,
+      children: kids.length,
+      lineUserId: maskUserId(lineUserId),
+      ok: push.ok,
       httpStatus: push.httpStatus,
+      quotaStopped: push.quotaStopped,
     });
+  }
 
+  // ── 4. 児童ごとの結果（保護者の誰かに届けば「送った」）
+  for (const [customerId, ref] of reserved) {
+    const o = outcome.get(customerId);
+    if (o === undefined) continue;
+    const status: SendStatus = o.ok ? 'sent' : 'failed';
+    if (!o.ok && o.stopped === o.tried) {
+      // 上限で止めて誰にも送っていない → 記録を消して、上限を上げればあとで送り直せるようにする
+      await ref.delete();
+    } else {
+      await ref.set(
+        {status, httpStatus: o.httpStatus, error: o.error, sentAt: new Date()},
+        {merge: true}
+      );
+    }
     results.push({
-      customerId: r.customerId,
-      childName: r.childName,
+      customerId,
+      childName: childName.get(customerId) ?? '',
       status,
-      httpStatus: push.httpStatus,
-      error: push.error ?? null,
+      httpStatus: o.httpStatus,
+      error: o.error,
     });
   }
 
@@ -428,6 +510,7 @@ export async function runSendVacancyNotice(
     invalidCount: results.filter((x) => x.status === 'invalid_line_user_id')
       .length,
     results,
+    ...(quotaStopped ? {quotaStopped: true} : {}),
   };
 
   logger.info('[sendVacancyNotice] done', {
@@ -483,10 +566,40 @@ export async function handleSendVacancyNotice(
       'このアカウントは事業所に登録されていません。'
     );
   }
+  // ── 段3-0: 送り先は事業所のつながりから引く（アプリから渡された LINE の ID は使わない）。
+  //    同じ保護者のきょうだいは同じ送り先になり、runSendVacancyNotice で 1 通にまとまる。
+  const facilityId = membership.facilityId;
+  const resolved = await resolveRecipients(
+    db,
+    facilityId,
+    input.recipients.map((r) => r.customerId),
+    channelSecret ? (id) => hashLineUserId(id, channelSecret) : undefined
+  );
+  const nameOf = (id: string) =>
+    input.recipients.find((r) => r.customerId === id)?.childName ||
+    resolved.names[id] ||
+    '';
+  const recipients: Recipient[] = [];
+  for (const g of resolved.groups) {
+    for (const id of g.customerIds) {
+      recipients.push({
+        customerId: id,
+        lineUserId: g.lineUserId,
+        childName: nameOf(id),
+        ...(g.contactId !== null ? {contactId: g.contactId} : {}),
+      });
+    }
+  }
+  for (const id of resolved.notLinked) {
+    recipients.push({customerId: id, lineUserId: '', childName: nameOf(id), unavailable: 'not_linked'});
+  }
+  for (const id of resolved.notEnrolled) {
+    recipients.push({customerId: id, lineUserId: '', childName: nameOf(id), unavailable: 'not_enrolled'});
+  }
   return runSendVacancyNotice(
     db,
     req.auth.uid,
-    input,
+    {...input, recipients},
     accessToken,
     channelSecret,
     // 事業所は所属から決める（入力の値は信用しない）

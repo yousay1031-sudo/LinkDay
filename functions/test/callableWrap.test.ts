@@ -101,7 +101,18 @@ describe('lineWebhook（署名検証が定義に含まれている）', () => {
   });
 
   it('正しい署名なら 200 で受領する', async () => {
-    const body = {events: [{type: 'unfollow', source: {userId: U1}}]};
+    // 段3-0: unfollow は事業所の連絡先（Firestore）を書くので、保存先に触れない
+    // 「連携コードではない文字」で、署名の確かめと 200 だけを見る
+    const body = {
+      events: [
+        {
+          type: 'message',
+          replyToken: 'rt-1',
+          source: {userId: U1},
+          message: {type: 'text', text: 'こんにちは'},
+        },
+      ],
+    };
     const raw = Buffer.from(JSON.stringify(body), 'utf8');
     const sig = signBodyForTest(
       JSON.stringify(body),

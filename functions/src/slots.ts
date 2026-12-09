@@ -201,7 +201,7 @@ function toDate(v: unknown): Date | null {
 }
 
 /** 枠に書かれた事業所（無い・空なら null） */
-function facilityOf(data: Record<string, unknown>): string | null {
+export function facilityOf(data: Record<string, unknown>): string | null {
   return typeof data.facilityId === 'string' && data.facilityId.length > 0
     ? data.facilityId
     : null;
@@ -214,7 +214,7 @@ function dateKeyOf(data: Record<string, unknown>, slotId: string): string {
     : slotId.split('_')[0] ?? '';
 }
 
-function readNotifiedList(v: unknown): NotifiedEntry[] {
+export function readNotifiedList(v: unknown): NotifiedEntry[] {
   if (!Array.isArray(v)) return [];
   const out: NotifiedEntry[] = [];
   for (const x of v) {
@@ -354,8 +354,14 @@ export async function claimSlot(
     }
 
     const notified = readNotifiedList(data.notifiedList);
+    // 段3-0: 通知を受けた児童で、印が付いているなら押した保護者の印と合うこと
+    // （きょうだいを 1 通にまとめ、ボタンに児童を付けたため。ボタンの値は改ざんできる）
     const isNotified = notified.some(
-      (n) => n.customerId === params.customerId
+      (n) =>
+        n.customerId === params.customerId &&
+        (n.lineUserIdHash.length === 0 ||
+          params.lineUserIdHash.length === 0 ||
+          n.lineUserIdHash === params.lineUserIdHash)
     );
     if (!isNotified) {
       return {

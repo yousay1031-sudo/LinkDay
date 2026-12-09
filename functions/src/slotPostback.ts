@@ -18,6 +18,8 @@ import * as logger from 'firebase-functions/logger';
 import type {Firestore} from 'firebase-admin/firestore';
 
 import {lineApi, maskUserId} from './line/client';
+import {contactChildren, lineUserIdForContact} from './line/contacts';
+import {pushCounted, writeLineLog} from './line/usage';
 import {COLLECTIONS} from './config';
 import {
   buildAdminClaimedText,
@@ -29,7 +31,9 @@ import {
 } from './slotMessage';
 import {
   claimSlot,
+  facilityOf,
   hashLineUserId,
+  readNotifiedList,
   loadAdminTarget,
   releaseSlot,
   reserveWebhookEvent,
@@ -135,7 +139,20 @@ export async function handleSlotPostback(
   }
 
   // ── d. 本人解決（postback data ではなく署名済みの source.userId を使う）
-  const customerId = await resolveCustomerIdByLineUserId(db, lineUserId);
+  //    段3-0: 通知を受けた保護者の印（notifiedList）から児童を決める。きょうだいを 1 通にまとめたときは
+  //    ボタンの児童（childId）を、その保護者の児童であるときだけ使う。
+  const lineUserIdHash = hashLineUserId(lineUserId, channelSecret);
+  const slotSnap = await db.collection(COLLECTIONS.slots).doc(parsed.slotId).get();
+  const slotData = (slotSnap.exists ? slotSnap.data() : {}) as Record<string, unknown>;
+  const facilityId = facilityOf(slotData);
+  const customerId = await resolvePostbackChild(db, {
+    lineUserId,
+    lineUserIdHash,
+    action: parsed.action,
+    childId: parsed.childId,
+    slot: slotData,
+    facilityId,
+  });
   if (customerId === null) {
     await reply(MSG_CLAIM_NO_LINKAGE);
     return {
@@ -146,7 +163,6 @@ export async function handleSlotPostback(
     };
   }
 
-  const lineUserIdHash = hashLineUserId(lineUserId, channelSecret);
   const dateKey = parsed.slotId.split('_')[0] ?? '';
 
   // ── e. transaction（Firestore のみ）
@@ -172,6 +188,17 @@ export async function handleSlotPostback(
     after: result.outcome,
   });
 
+  await writeLineLog(db, facilityId, {
+    direction: 'in',
+    kind: 'postback',
+    customerIds: [customerId],
+    contactId: lineUserIdHash,
+    status: `${parsed.action}:${result.outcome}`,
+    dateKey,
+    ref: parsed.slotId,
+    at: new Date(),
+  });
+
   logger.info('[slotPostback] result', {
     slotId: parsed.slotId,
     action: parsed.action,
@@ -190,15 +217,21 @@ export async function handleSlotPostback(
       await reply(replyText);
       // 確定者にはキャンセル用ボタンを別途 push する
       try {
-        await api.pushMessage(
+        await pushCounted(db, {
+          facilityId,
           accessToken,
           lineUserId,
-          buildClaimedFlexMessage({
+          contactId: lineUserIdHash,
+          customerIds: [customerId],
+          kind: 'claimed',
+          dateKey,
+          ref: parsed.slotId,
+          message: buildClaimedFlexMessage({
             dateKey,
             slotId: parsed.slotId,
             linkCode: parsed.linkCode,
-          })
-        );
+          }),
+        });
       } catch (e) {
         logger.warn('[slotPostback] claimed flex push failed', {
           error: e instanceof Error ? e.message : String(e),
@@ -210,10 +243,12 @@ export async function handleSlotPostback(
         accessToken,
         result,
         dateKey,
-        channelSecret
+        channelSecret,
+        facilityId,
+        lineUserIdHash
       );
       // 職員（管理者）へ確定を通知（アプリを開かなくても気づけるように）
-      await notifyAdmin(db, accessToken, 'claimed', result, dateKey, customerId);
+      await notifyAdmin(db, accessToken, 'claimed', result, dateKey, customerId, facilityId);
       break;
     }
     case 'already_claimed_by_self':
@@ -242,7 +277,7 @@ export async function handleSlotPostback(
     case 'released':
       replyText = MSG_RELEASED;
       await reply(replyText);
-      await notifyAdmin(db, accessToken, 'released', result, dateKey, customerId);
+      await notifyAdmin(db, accessToken, 'released', result, dateKey, customerId, facilityId);
       break;
     case 'release_denied':
       replyText = MSG_RELEASE_DENIED;
@@ -313,7 +348,9 @@ export async function notifyAdmin(
   kind: 'claimed' | 'released',
   result: ClaimResult,
   dateKey: string,
-  customerId: string
+  customerId: string,
+  /** 段3-0: 枠の事業所（月の通数を数え、記録を書く。無ければ数えない） */
+  facilityId: string | null = null
 ): Promise<boolean> {
   const adminUserId = await loadAdminTarget(db, result.slotId);
   if (adminUserId === null) {
@@ -333,7 +370,17 @@ export async function notifyAdmin(
     const note = scheduleNoteFor(kind, result.schedule);
     const text = note === null ? base : `${base}
 ${note}`;
-    const r = await lineApi().pushText(accessToken, adminUserId, text);
+    const r = await pushCounted(db, {
+      facilityId,
+      accessToken,
+      lineUserId: adminUserId,
+      contactId: null,
+      customerIds: [customerId],
+      kind: 'admin',
+      dateKey,
+      ref: result.slotId,
+      text,
+    });
     logger.info('[slotPostback] admin notified', {
       slotId: result.slotId,
       kind,
@@ -356,7 +403,8 @@ ${note}`;
 /**
  * 敗者（枠を取り逃した通知先）へ「埋まりました」を push する。
  *
- * line_linkage から lineUserId を引き直す（slots には生の userId を持たない）。
+ * 段3-0: 保護者（印）ごとに 1 通にまとめる。確定した保護者自身（きょうだいの応募）には送らない。
+ * 送り先は枠の事業所の連絡先から引き直す（無ければ古い形の連携を、印が合うときだけ）。
  * 1 件でも失敗したら残りは続行する（全滅させない）。
  */
 async function notifyLosers(
@@ -364,47 +412,98 @@ async function notifyLosers(
   accessToken: string,
   result: ClaimResult,
   dateKey: string,
-  channelSecret: string
+  channelSecret: string,
+  facilityId: string | null,
+  winnerHash: string
 ): Promise<number> {
   if (result.losers.length === 0) return 0;
-  const api = lineApi();
   const text = buildFilledNoticeText(dateKey);
+  const byContact = new Map<string, string[]>();
+  for (const l of result.losers) {
+    const key = l.lineUserIdHash.length > 0 ? l.lineUserIdHash : `legacy:${l.customerId}`;
+    if (key === winnerHash) continue;
+    byContact.set(key, [...(byContact.get(key) ?? []), l.customerId]);
+  }
   let count = 0;
-
-  for (const loser of result.losers) {
+  for (const [key, customerIds] of byContact) {
     try {
-      const snap = await db
-        .collection('line_linkage')
-        .doc(loser.customerId)
-        .get();
-      if (!snap.exists) continue;
-      const d = snap.data() as Record<string, unknown>;
-      const uid = typeof d.lineUserId === 'string' ? d.lineUserId : '';
-      if (uid.length === 0) continue;
-
-      // 念のためハッシュ一致を確認（別人へ送らない）
-      if (
-        loser.lineUserIdHash.length > 0 &&
-        hashLineUserId(uid, channelSecret) !== loser.lineUserIdHash
-      ) {
-        logger.warn('[slotPostback] loser hash mismatch; skip', {
-          customerId: loser.customerId,
+      if (key.startsWith('legacy:')) continue; // 印の無い古い記録には送らない（別人へ送らない）
+      let uid: string | null = null;
+      for (const c of customerIds) {
+        uid = await lineUserIdForContact(db, {
+          facilityId,
+          contactId: key,
+          customerId: c,
+          hash: (id) => hashLineUserId(id, channelSecret),
         });
-        continue;
+        if (uid !== null) break;
       }
-
-      const r = await api.pushText(accessToken, uid, text);
+      if (uid === null) continue;
+      const r = await pushCounted(db, {
+        facilityId,
+        accessToken,
+        lineUserId: uid,
+        contactId: key,
+        customerIds,
+        kind: 'filled',
+        dateKey,
+        ref: result.slotId,
+        text,
+      });
       if (r.ok) count++;
     } catch (e) {
       logger.warn('[slotPostback] loser notify failed', {
-        customerId: loser.customerId,
         error: e instanceof Error ? e.message : String(e),
       });
     }
   }
   logger.info('[slotPostback] losers notified', {
-    total: result.losers.length,
+    total: byContact.size,
     sent: count,
   });
   return count;
+}
+
+/**
+ * 段3-0: ボタンを押した保護者から、どの児童の応募・取り消しかを決める。
+ *  - 取り消し: 枠を確定した保護者の印と合えば、確定した児童
+ *  - 応募: 通知を受けた児童のうち、押した保護者の印の児童（ボタンに児童があれば、その児童）
+ *  - どれでもなければ、つながり（古い形の連携 → 事業所の連絡先）から児童を引く
+ *    （通知を受けていない・取り消せない、の判定は claimSlot / releaseSlot に任せる）
+ */
+export async function resolvePostbackChild(
+  db: Firestore,
+  p: {
+    lineUserId: string;
+    lineUserIdHash: string;
+    action: 'claim' | 'release';
+    childId?: string;
+    slot: Record<string, unknown>;
+    facilityId: string | null;
+  }
+): Promise<string | null> {
+  if (p.lineUserId.length === 0) return null;
+  if (p.action === 'release') {
+    const cb = p.slot.claimedBy as Record<string, unknown> | null | undefined;
+    if (
+      cb &&
+      typeof cb.customerId === 'string' &&
+      cb.lineUserIdHash === p.lineUserIdHash
+    ) {
+      return cb.customerId;
+    }
+  } else {
+    const mine = readNotifiedList(p.slot.notifiedList).filter(
+      (n) => n.lineUserIdHash === p.lineUserIdHash
+    );
+    if (p.childId !== undefined && mine.length > 0) return p.childId;
+    if (mine.length > 0) return mine[0].customerId;
+  }
+  const legacy = await resolveCustomerIdByLineUserId(db, p.lineUserId);
+  if (legacy !== null) return legacy;
+  if (p.facilityId !== null) {
+    const kids = await contactChildren(db, p.facilityId, p.lineUserIdHash);
+    if (kids !== null && kids.length > 0) return kids[0];
+  }
+  return null;
 }

@@ -250,6 +250,9 @@ describe('sendVacancyNotice: 有効な所属が無ければ起動できない', 
 
   it('有効な個人アカウント（在籍中・ログイン許可）は送信できる', async () => {
     db.seed('memberships', 'p-haru', {facilityId: FAC, kind: 'personal', staffId: 's-haru'});
+    // 段3-0: 送り先は Functions が事業所のつながりから引く（アプリから渡した ID は使わない）
+    db.seed(`facilities/${FAC}/customers`, 'c1', {name: 'テスト', isActive: true});
+    db.seed('line_linkage', 'c1', {customerId: 'c1', lineUserId: 'U' + 'a'.repeat(32)});
     const out = await handleSendVacancyNotice(
       req('p-haru', google('haruko@example.invalid')),
       db.asFirestore(),

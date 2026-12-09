@@ -48,6 +48,23 @@ afterEach(() => {
   setLineApiForTest(null);
 });
 
+/** 段3-0: 所属の事業所（fac-test）の在籍中の児童と、保護者のつながりを置く */
+function seedLinked(customerId: string, lineUserId: string, contactId = 'f'.repeat(32)): void {
+  db.seed('facilities/fac-test/customers', customerId, {name: `架空 ${customerId}`, isActive: true});
+  db.seed('facilities/fac-test/lineContacts', contactId, {
+    contactId,
+    lineUserId,
+    childIds: [customerId],
+    blocked: false,
+  });
+  db.seed('facilities/fac-test/lineLinkStatus', customerId, {
+    customerId,
+    linked: true,
+    contactCount: 1,
+    contacts: [{contactId, linkedAt: new Date(), blocked: false}],
+  });
+}
+
 function callableReq(
   data: unknown,
   auth: {uid: string} | null
@@ -98,6 +115,8 @@ describe('認証', () => {
   });
 
   it('認証済みなら送信される', async () => {
+    // 段3-0: 送り先は Functions が事業所のつながりから引く
+    seedLinked('c1', U1);
     const out = await handleSendVacancyNotice(
       callableReq(input(), {uid: UID}),
       db.asFirestore(),

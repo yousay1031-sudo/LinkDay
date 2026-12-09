@@ -34,6 +34,11 @@ export interface SlotPostbackData {
   slotId: string;
   /** 通知に同梱した短い確認コード（本人性の簡易裏付け） */
   linkCode: string;
+  /**
+   * 段3-0: どの児童で応募するか（きょうだいを 1 通にまとめたときのボタンだけに付く）。
+   * 改ざんできる値なので、通知を受け取った保護者の児童か（notifiedList の印）を必ず確かめる。
+   */
+  childId?: string;
 }
 
 /**
@@ -44,13 +49,15 @@ export interface SlotPostbackData {
 export function buildPostbackData(
   action: SlotAction,
   slotId: string,
-  linkCode: string
+  linkCode: string,
+  childId?: string
 ): string {
   const json = JSON.stringify({
     v: POSTBACK_VERSION,
     a: action,
     s: slotId,
     c: linkCode,
+    ...(childId ? {k: childId} : {}),
   });
   if (json.length > POSTBACK_DATA_MAX_LENGTH) {
     throw new Error(
@@ -93,7 +100,16 @@ export function parsePostbackData(raw: unknown): SlotPostbackData | null {
   const linkCode = typeof o.c === 'string' ? o.c.trim() : '';
   if (linkCode.length === 0 || linkCode.length > 32) return null;
 
-  return {version, action, slotId, linkCode};
+  // 段3-0: 児童（あれば）。おかしい値は付いていないものとして扱う
+  const k = typeof o.k === 'string' ? o.k.trim() : '';
+  const childId =
+    k.length > 0 && k.length <= 128 && !k.includes('/') && !k.includes('..')
+      ? k
+      : undefined;
+
+  return childId === undefined
+    ? {version, action, slotId, linkCode}
+    : {version, action, slotId, linkCode, childId};
 }
 
 /**
@@ -211,8 +227,40 @@ export function buildVacancyFlexMessage(params: {
   linkCode: string;
   /** 受付期限（表示用） */
   expiresAt: Date;
+  /**
+   * 段3-0: 同じ保護者のきょうだいをまとめて送るときの児童（2 人以上のときだけ、児童ごとのボタンにする）。
+   * 1 人・未指定なら今までどおりボタンは 1 つ（児童を付けない）。
+   */
+  children?: Array<{customerId: string; name: string}>;
 }): unknown {
   const {dateKey, message, slotId, linkCode, expiresAt} = params;
+  const kids = params.children ?? [];
+  const buttons =
+    kids.length >= 2
+      ? kids.map((k) => ({
+          type: 'button',
+          action: {
+            type: 'postback',
+            label: childButtonLabel(k.name),
+            data: buildPostbackData('claim', slotId, linkCode, k.customerId),
+            displayText: `${k.name}さんで応募します`,
+          },
+          style: 'primary',
+          color: '#FF6B35',
+        }))
+      : [
+          {
+            type: 'button',
+            action: {
+              type: 'postback',
+              label: '【応募する】先着1名',
+              data: buildPostbackData('claim', slotId, linkCode),
+              displayText: '応募します',
+            },
+            style: 'primary',
+            color: '#FF6B35',
+          },
+        ];
 
   const deadline = formatTimeJst(expiresAt);
 
@@ -263,22 +311,22 @@ export function buildVacancyFlexMessage(params: {
       footer: {
         type: 'box',
         layout: 'vertical',
-        contents: [
-          {
-            type: 'button',
-            action: {
-              type: 'postback',
-              label: '【応募する】先着1名',
-              data: buildPostbackData('claim', slotId, linkCode),
-              displayText: '応募します',
-            },
-            style: 'primary',
-            color: '#FF6B35',
-          },
-        ],
+        spacing: 'sm',
+        contents: buttons,
       },
     },
   };
+}
+
+/** LINE のボタンの文字は 20 文字まで */
+export const BUTTON_LABEL_MAX = 20;
+
+/** 児童ごとの応募ボタンの文字（20 文字に収める） */
+export function childButtonLabel(name: string): string {
+  const tail = 'さんで応募';
+  const room = BUTTON_LABEL_MAX - tail.length;
+  const n = name.trim().length > 0 ? name.trim() : 'お子さま';
+  return `${n.length > room ? n.slice(0, room - 1) + '…' : n}${tail}`;
 }
 
 /**

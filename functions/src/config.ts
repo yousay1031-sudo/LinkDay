@@ -91,3 +91,31 @@ export function maskSecret(value: string | undefined): string {
   if (value.length <= 4) return '****';
   return `${value.slice(0, 4)}****(len=${value.length})`;
 }
+
+/**
+ * 段3-0（2026-12-09）: 事業所の下に置く LINE の保存先（facilities/{事業所}/…）。
+ * どれも Functions（Admin SDK）だけが書く。アプリからの読み書きは firestore.rules の専用のルールで決める。
+ */
+export const FACILITY_LINE_COLLECTIONS = {
+  /** 保護者 1 人に 1 文書（文書の名前は LINE の ID の伏せた印）。生の LINE の ID はここだけ。アプリは読めない */
+  lineContacts: 'lineContacts',
+  /** 児童ごとの「連携しているか」（文書の名前は児童）。アプリは読むだけ */
+  lineLinkStatus: 'lineLinkStatus',
+  /** 送ったものと返事の履歴（連絡先は伏せた印）。アプリは読むだけ */
+  lineMessageLog: 'lineMessageLog',
+  /** 送る回の印（二重送信を防ぐ。文書の名前が回）。アプリは読むだけ */
+  lineSendMarks: 'lineSendMarks',
+  /** 月の通数（文書の名前は YYYY-MM。日本時間の月）。アプリは読むだけ */
+  lineUsage: 'lineUsage',
+} as const;
+
+/** 事業所の下の保存先のパス */
+export const facilityCol = (facilityId: string, col: string): string =>
+  `facilities/${facilityId}/${col}`;
+
+/** 設定の文書（アプリの FsPaths.settings / settingsDocId と同じ） */
+export const SETTINGS_DOC = (facilityId: string): string =>
+  `facilities/${facilityId}/settings/app`;
+
+/** 月の通数の上限の既定値（ライトプランは 5,000 通。余裕を残して止める） */
+export const DEFAULT_MONTHLY_LINE_LIMIT = 4500;
