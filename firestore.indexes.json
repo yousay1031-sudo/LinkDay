@@ -9,6 +9,14 @@
       ]
     },
     {
+      "collectionGroup": "lineMessageLog",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "customerIds", "arrayConfig": "CONTAINS"},
+        {"fieldPath": "at", "order": "DESCENDING"}
+      ]
+    },
+    {
       "collectionGroup": "loginHistory",
       "queryScope": "COLLECTION",
       "fields": [

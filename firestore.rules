@@ -143,7 +143,13 @@ service cloud.firestore {
     // 専用のルールだけで判定するコレクション（汎用の業務データのルールから外す。
     // ルールは「どれか 1 つが許せば通る」ため、汎用のルールに残すと専用の条件を素通りする）
     function OWN_RULE_COLLECTIONS() {
-      return ACCOUNT_COLLECTIONS().concat(['dailyJournals', 'supportPlans', 'dayConfirmations']);
+      return ACCOUNT_COLLECTIONS().concat(['dailyJournals', 'supportPlans', 'dayConfirmations'])
+        .concat(LINE_FACILITY_COLLECTIONS());
+    }
+
+    // 段3-0: 事業所の下の保護者向け LINE の保存先（どれも Cloud Functions だけが書く）
+    function LINE_FACILITY_COLLECTIONS() {
+      return ['lineContacts', 'lineLinkStatus', 'lineMessageLog', 'lineSendMarks', 'lineUsage'];
     }
 
     // ── 個別支援計画（ステップ3）──────────────────────────────
@@ -311,6 +317,30 @@ service cloud.firestore {
           && !(collection in OWN_RULE_COLLECTIONS());
       }
 
+      // ── 保護者向け LINE（段3-0）──────────────────────────────
+      // 保護者ごとのつながり。生の LINE の ID を持つので、アプリからは読み書きとも不可。
+      match /lineContacts/{contactId} {
+        allow read, write: if false;
+      }
+      // 児童ごとの「連携しているか」・送ったものと返事の記録（連絡先は伏せた印）・
+      // 送る回の印・月の通数。所属する職員は読むだけ（書くのは Functions）。
+      match /lineLinkStatus/{customerId} {
+        allow read: if isMemberOf(facilityId);
+        allow write: if false;
+      }
+      match /lineMessageLog/{logId} {
+        allow read: if isMemberOf(facilityId);
+        allow write: if false;
+      }
+      match /lineSendMarks/{markId} {
+        allow read: if isMemberOf(facilityId);
+        allow write: if false;
+      }
+      match /lineUsage/{month} {
+        allow read: if isMemberOf(facilityId);
+        allow write: if false;
+      }
+
       // ── 職員（ステップ2: 管理者の権限）─────────────────────
       // 氏名・ふりがな・役割・資格・勤務日・送迎の可否は、所属するアカウントなら
       // 誰でも変えられる。在籍・管理者・ログインの許可・メールアドレスの有無など
@@ -418,8 +448,11 @@ service cloud.firestore {
 
     // ── linking_codes: 連携コード（有効期限7日）──────────
     // doc id = code（6桁英数）
+    // 段3-0: コードに事業所（facilityId）を書く。書くなら自分の所属の事業所だけ。
+    // 事業所の書かれたコードは、その事業所の所属だけが読める・消せる。
+    // 事業所の無いコード（再読み込みしていない古いアプリが発行）は今までどおり。
     match /linking_codes/{code} {
-      allow read: if hasValidMembership();
+      allow read: if hasValidMembership() && codeOfMyFacility(resource.data);
 
       // 発行は有効な所属のあるアカウントのみ。code / customerId / expiresAt を必須にする。
       allow create: if hasValidMembership()
@@ -427,13 +460,19 @@ service cloud.firestore {
         && request.resource.data.code == code
         && request.resource.data.customerId is string
         && request.resource.data.customerId.size() > 0
-        && request.resource.data.expiresAt is timestamp;
+        && request.resource.data.expiresAt is timestamp
+        && codeOfMyFacility(request.resource.data);
 
       // 既発行コードの書き換えは禁止（別コードの再発行で代替する）
       allow update: if false;
 
       // 失効・取り消しは許可
-      allow delete: if hasValidMembership();
+      allow delete: if hasValidMembership() && codeOfMyFacility(resource.data);
+    }
+
+    // 連携コードの事業所が無いか、自分の所属の事業所か
+    function codeOfMyFacility(d) {
+      return !('facilityId' in d) || d.facilityId == myMembership().facilityId;
     }
 
     // ── notification_logs: 通知送信ログ（冪等キー兼用）──

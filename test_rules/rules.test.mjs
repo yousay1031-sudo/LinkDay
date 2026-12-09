@@ -1189,3 +1189,86 @@ describe('学校の下校時刻・時間割の入力・4 月の進級（2026-12-
     await assertFails(setDoc(doc(db, `facilities/${FAC}/schoolDayChoices/${DAY}_11111111`), audited(choice)));
   });
 });
+
+describe('保護者向け LINE の土台（段3-0。2026-12-09）', () => {
+  const C = 'f'.repeat(32); // 連絡先の伏せた印（形式だけ）
+  const MONTH = '2026-12';
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      // 生の LINE の ID は形式だけの架空の値
+      await setDoc(doc(db, `facilities/${FAC}/lineContacts/${C}`), {
+        contactId: C, lineUserId: 'U' + '1'.repeat(32), childIds: ['d1'], blocked: false,
+      });
+      await setDoc(doc(db, `facilities/${FAC}/lineLinkStatus/d1`), {
+        customerId: 'd1', linked: true, contactCount: 1, contacts: [{ contactId: C, blocked: false }],
+      });
+      await setDoc(doc(db, `facilities/${FAC}/lineMessageLog/l1`), {
+        direction: 'out', kind: 'vacancy', customerIds: ['d1'], contactId: C, status: 'sent',
+      });
+      await setDoc(doc(db, `facilities/${FAC}/lineSendMarks/2026-W50_x`), { status: 'done' });
+      await setDoc(doc(db, `facilities/${FAC}/lineUsage/${MONTH}`), { count: 3, limit: 4500 });
+      await setDoc(doc(db, 'linking_codes/AAA111'), {
+        code: 'AAA111', customerId: 'd1', expiresAt: new Date(2030, 0, 1), facilityId: FAC,
+      });
+      await setDoc(doc(db, 'linking_codes/BBB222'), {
+        code: 'BBB222', customerId: 'd1', expiresAt: new Date(2030, 0, 1),
+      });
+    });
+  });
+
+  const READABLE = ['lineLinkStatus/d1', 'lineMessageLog/l1', 'lineSendMarks/2026-W50_x', `lineUsage/${MONTH}`];
+
+  test('保護者ごとのつながり（生の LINE の ID）は、職員も読めない・書けない', async () => {
+    for (const db of [memberA(), personal('haru')]) {
+      await assertFails(getDoc(doc(db, `facilities/${FAC}/lineContacts/${C}`)));
+      await assertFails(getDocs(collection(db, `facilities/${FAC}/lineContacts`)));
+      await assertFails(setDoc(doc(db, `facilities/${FAC}/lineContacts/${C}`), audited({ childIds: ['d2'] })));
+      await assertFails(deleteDoc(doc(db, `facilities/${FAC}/lineContacts/${C}`)));
+    }
+  });
+
+  test('連携状況・記録・送る回の印・月の通数は、所属する職員が読める。書けない（担当者の記録があっても）', async () => {
+    const db = memberA();
+    for (const p of READABLE) {
+      await assertSucceeds(getDoc(doc(db, `facilities/${FAC}/${p}`)));
+      await assertFails(setDoc(doc(db, `facilities/${FAC}/${p}`), audited({ v: 1 })));
+      await assertFails(deleteDoc(doc(db, `facilities/${FAC}/${p}`)));
+    }
+    await assertSucceeds(getDocs(collection(db, `facilities/${FAC}/lineLinkStatus`)));
+    await assertSucceeds(getDocs(collection(db, `facilities/${FAC}/lineMessageLog`)));
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/lineUsage/2027-01`), audited({ count: 0 })));
+    await assertFails(setDoc(doc(db, `facilities/${FAC}/lineSendMarks/new`), audited({ status: 'reserved' })));
+  });
+
+  test('ほかの事業所のアカウント・所属の無いアカウントは読めない', async () => {
+    for (const db of [memberB(), noMembership()]) {
+      for (const p of READABLE) await assertFails(getDoc(doc(db, `facilities/${FAC}/${p}`)));
+      await assertFails(getDoc(doc(db, `facilities/${FAC}/lineContacts/${C}`)));
+    }
+  });
+
+  test('連携コードは自分の事業所を書いて発行できる。ほかの事業所を書いたコードは発行できない', async () => {
+    const code = (c, extra) => ({ code: c, customerId: 'd1', expiresAt: new Date(2030, 0, 1), ...extra });
+    await assertSucceeds(setDoc(doc(memberA(), 'linking_codes/CCC333'), code('CCC333', { facilityId: FAC })));
+    await assertFails(setDoc(doc(memberA(), 'linking_codes/DDD444'), code('DDD444', { facilityId: OTHER })));
+    // 事業所の無いコード（再読み込みしていない古いアプリ）は今までどおり発行できる
+    await assertSucceeds(setDoc(doc(memberA(), 'linking_codes/EEE555'), code('EEE555', {})));
+  });
+
+  test('事業所の書かれたコードは、その事業所の所属だけが読める・消せる（古いコードは今までどおり）', async () => {
+    await assertSucceeds(getDoc(doc(memberA(), 'linking_codes/AAA111')));
+    await assertFails(getDoc(doc(memberB(), 'linking_codes/AAA111')));
+    await assertFails(deleteDoc(doc(memberB(), 'linking_codes/AAA111')));
+    await assertSucceeds(getDoc(doc(memberB(), 'linking_codes/BBB222')));
+    await assertSucceeds(deleteDoc(doc(memberA(), 'linking_codes/AAA111')));
+    await assertFails(getDoc(doc(noMembership(), 'linking_codes/BBB222')));
+  });
+
+  test('事業所の設定に自動送信の設定（lineAutomation）を担当者の記録付きで書ける（汎用のルールのまま）', async () => {
+    await assertSucceeds(setDoc(doc(memberA(), `facilities/${FAC}/settings/app`),
+      audited({ lineAutomation: { enabled: false, monthlyLimit: 4500 } }), { merge: true }));
+    await assertFails(setDoc(doc(memberB(), `facilities/${FAC}/settings/app`),
+      audited({ lineAutomation: { enabled: true } }), { merge: true }));
+  });
+});
