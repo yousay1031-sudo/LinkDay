@@ -17,6 +17,8 @@ import '../models/app_settings.dart';
 import '../theme/app_theme.dart';
 import 'attendance_screen.dart';
 import 'grade_check_screen.dart';
+import 'line_automation_screen.dart';
+import '../services/line_service.dart';
 import 'daily_journal_screen.dart';
 import 'next_day_booking_screen.dart';
 import 'customer_management_screen.dart';
@@ -729,6 +731,12 @@ class _HomeScreenState extends State<HomeScreen> {
             // 段2 の 3: 4 月の進級（0 名のときは出さない）
             _buildGradeChecks(context, padding),
 
+            // 段3-0: LINE の月の通数が上限に近い・止めた（そのときだけ出す）
+            ListenableBuilder(
+              listenable: LineService.instance,
+              builder: (context, _) => _buildLineQuota(context, padding),
+            ),
+
             // グリッドメニュー
             // 入場スタガーは画面を開いた最初の 1 回だけ（StaggerScope の窓）。
             // 画面幅の変更・バッジ更新などの再ビルドでは再生しない
@@ -760,6 +768,48 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         );
       },
+    );
+  }
+
+  /// LINE の月の通数（段3-0）。上限の 9 割を超えた・上限で止めたときだけ出す
+  Widget _buildLineQuota(BuildContext context, double padding) {
+    final u = LineService.instance.usage;
+    if (u == null || !u.needsAttention) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(padding, 0, padding, 4),
+      // 狭い幅でも切れないよう、折り返せる帯にする（押せる高さは 48 以上）
+      child: Material(
+        color: AppColors.error.withValues(alpha: 0.08),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: AppColors.error.withValues(alpha: 0.45)),
+        ),
+        child: InkWell(
+          key: const Key('homeLineQuota'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.push(context,
+              MaterialPageRoute<void>(builder: (_) => const LineAutomationScreen())),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                const Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.error),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    u.stopped
+                        ? 'LINE の月の上限に達したため送っていません（${u.count}/${u.limit}通）'
+                        : 'LINE の月の通数が上限に近づいています（${u.count}/${u.limit}通）',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const Icon(Icons.chevron_right, color: AppColors.error),
+              ]),
+            ),
+          ),
+        ),
+      ),
     );
   }
 

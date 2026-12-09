@@ -7,7 +7,9 @@ import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../data/staff_session.dart';
 import '../models/customer.dart';
 import '../models/pickup_choice.dart';
+import '../models/line_automation_settings.dart';
 import '../services/customer_service.dart';
+import '../services/line_service.dart';
 import '../services/maps_js_service.dart';
 import '../services/monthly_usage_service.dart';
 import '../services/settings_service.dart';
@@ -43,7 +45,6 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
 
   // ── Day 11: LINE 連携操作の進捗 ──────────────────────────
   bool _isIssuingCode = false;
-  bool _isSyncingLinkage = false;
 
   // ── Day 8: 送迎場所 座標バッファ（保存時に Customer に反映）──
   // index 0..2 = 送迎場所1〜3。テキストが変更されたら該当 slot を未解決に戻す。
@@ -1062,39 +1063,42 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
           ],
           textInputAction: TextInputAction.next,
         ),
-        const SizedBox(height: 12),
-        TextFormField(
-          controller: _lineUserIdCtrl,
-          decoration: const InputDecoration(
-            labelText: 'LINE User ID',
-            hintText: '例: U1234567890abcdef...',
-            prefixIcon: Icon(Icons.chat_bubble_outline, size: 18),
-            helperText: '通常は下の「LINE連携」から自動で設定されます',
-            helperMaxLines: 2,
-          ),
-          textInputAction: TextInputAction.next,
-          onChanged: (_) => setState(() {}),
-        ),
+        // 段3-0: LINE の ID は手で入れない（保護者が連携コードを送るとつながる）。
+        // 古い形の連携の値（_lineUserIdCtrl）は、保存でそのまま引き継ぐ
         const SizedBox(height: 14),
-        _buildLineLinkageSection(),
+        ListenableBuilder(
+          listenable: LineService.instance,
+          builder: (context, _) => _buildLineLinkageSection(),
+        ),
       ],
     );
   }
 
-  // ── Day 11: LINE 連携セクション ──────────────────────────────────────
+  // ── LINE 連携セクション（段3-0: 保護者ごとのつながり）──────────────────
 
-  /// LINE 連携コードの発行・連携状況の表示・解除・同期
-  ///
-  /// 【連携の優先順位】
-  /// Firestore の line_linkage（保護者が LINE で実際に連携したもの）を
-  /// Day 7 インポートの lineUserId より優先する。「連携状況を同期」で
-  /// line_linkage の値を Hive の Customer.lineUserId に上書き反映する。
+  /// 連携コードの発行・連携状況（保護者ごと）の表示・解除。
+  /// 連携状況は facilities/{f}/lineLinkStatus（Functions が書く）を表示する。生の LINE の ID は出さない。
+  /// 古い形の連携（段3-0 より前の連携・取り込みの LINE の ID）は「古い形」と出す（送信には使える）。
   Widget _buildLineLinkageSection() {
-    final currentId = _lineUserIdCtrl.text.trim();
-    final isLinked = VacancyNotificationService.isValidLineUserId(currentId);
-    final hasInvalidId = currentId.isNotEmpty && !isLinked;
+    final customer = widget.customer;
+    final legacyId = _lineUserIdCtrl.text.trim();
+    final hasLegacy = VacancyNotificationService.isValidLineUserId(legacyId);
+    final status = customer == null ? null : LineService.instance.statusOf(customer.id);
+    final contacts = status?.contacts ?? const <LineLinkContact>[];
+    final active = contacts.where((c) => !c.blocked).length;
+    final linked = active > 0 || hasLegacy;
+    final badge = active > 0
+        ? (active >= 2 ? '連携済み（保護者 $active人）' : '連携済み')
+        : hasLegacy
+            ? '連携済み（古い形）'
+            : contacts.isNotEmpty
+                ? 'ブロック中'
+                : '未連携';
+    final dateFmt = DateFormat('M/d');
+    const buttonSize = Size(48, 48);
 
     return Container(
+      key: const Key('customerLineSection'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: kLineGreen.withValues(alpha: 0.05),
@@ -1106,64 +1110,82 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.chat_bubble_outline,
-                  size: 17, color: kLineGreen),
+              const Icon(Icons.chat_bubble_outline, size: 17, color: kLineGreen),
               const SizedBox(width: 8),
               const Expanded(
-                child: Text('LINE連携（空き枠通知）',
-                    style:
-                        TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                child: Text('LINE連携（保護者）',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
               ),
-              if (isLinked)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: kLineGreen,
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Text('連携済み',
-                      style: TextStyle(
-                          fontSize: 10,
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600)),
-                )
-              else
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: AppColors.onSurfaceVariant.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Text('未連携',
-                      style: TextStyle(
-                          fontSize: 10,
-                          color: AppColors.onSurfaceVariant,
-                          fontWeight: FontWeight.w600)),
+              Container(
+                key: const Key('customerLineBadge'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: linked
+                      ? kLineGreen
+                      : AppColors.onSurfaceVariant.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(10),
                 ),
+                child: Text(badge,
+                    style: TextStyle(
+                        fontSize: 10,
+                        color: linked ? Colors.white : AppColors.onSurfaceVariant,
+                        fontWeight: FontWeight.w600)),
+              ),
             ],
           ),
           const SizedBox(height: 8),
-          if (isLinked)
-            Text(
-              '連携済み（${VacancyNotificationService.maskLineUserId(currentId)}）'
-              ' — 欠席で空きが出た際に通知できます。',
-              style: const TextStyle(fontSize: 11, height: 1.5),
-            )
-          else if (hasInvalidId)
-            const Text(
-              'LINE User ID の形式が不正です（U + 32桁英数字）。'
-              'このままでは通知できません。連携コードで再連携してください。',
-              style:
-                  TextStyle(fontSize: 11, height: 1.5, color: AppColors.error),
-            )
-          else
-            const Text(
-              '未連携です。「連携コード発行」で6桁のコードを発行し、'
-              '保護者に公式アカウントへ送信してもらってください。',
-              style: TextStyle(
-                  fontSize: 11, height: 1.5, color: AppColors.onSurfaceVariant),
+          Text(
+            !linked && contacts.isNotEmpty
+                ? '保護者が公式アカウントをブロックしているため、LINE でお知らせできません。'
+                    'ブロックを解除してもらうと、また送れるようになります（連携し直す必要はありません）。'
+                : linked
+                ? '欠席で空きが出た際に、LINE でお知らせできます。'
+                    '保護者が 2 人いる場合は、それぞれ連携コードを送ってもらえます（上書きしません）。'
+                : '未連携です。「連携コード発行」で6桁のコードを発行し、'
+                    '保護者に公式アカウントへ送信してもらってください。'
+                    'きょうだいは、児童ごとのコードを同じ LINE から送ってもらえます。',
+            style: const TextStyle(fontSize: 11, height: 1.5, color: AppColors.onSurfaceVariant),
+          ),
+          for (var i = 0; i < contacts.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                key: ValueKey('customerLineContact_$i'),
+                children: [
+                  Icon(contacts[i].blocked ? Icons.block : Icons.person_outline,
+                      size: 16,
+                      color: contacts[i].blocked ? AppColors.error : AppColors.onSurfaceVariant),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '保護者 ${i + 1}'
+                      '${contacts[i].linkedAt == null ? '' : '（${dateFmt.format(contacts[i].linkedAt!)} 連携）'}'
+                      '${contacts[i].blocked ? '・ブロック中（送れません）' : ''}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    key: ValueKey('customerLineUnlinkOne_$i'),
+                    style: TextButton.styleFrom(
+                      minimumSize: buttonSize,
+                      visualDensity: VisualDensity.standard,
+                      foregroundColor: AppColors.error,
+                    ),
+                    onPressed: () => _unlinkLine(contactId: contacts[i].contactId),
+                    child: const Text('外す', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
+          if (hasLegacy)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                '古い形の連携があります（段3-0 より前の連携・取り込み）。'
+                'このままでも送れますが、連携コードで連携し直すと保護者ごとに管理できます。',
+                key: Key('customerLineLegacyNote'),
+                style: TextStyle(fontSize: 11, height: 1.5, color: AppColors.onSurfaceVariant),
+              ),
             ),
           const SizedBox(height: 10),
           Wrap(
@@ -1171,50 +1193,33 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
             runSpacing: 8,
             children: [
               OutlinedButton.icon(
+                key: const Key('customerLineIssueCode'),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: kLineGreen,
                   side: BorderSide(color: kLineGreen.withValues(alpha: 0.6)),
-                  minimumSize: const Size(0, 34),
+                  minimumSize: buttonSize,
+                  visualDensity: VisualDensity.standard,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
                 icon: _isIssuingCode
-                    ? const SizedBox(
-                        width: 13,
-                        height: 13,
-                        child: AppSpinner(strokeWidth: 2),
-                      )
+                    ? const SizedBox(width: 13, height: 13, child: AppSpinner(strokeWidth: 2))
                     : const Icon(Icons.qr_code_2, size: 15),
-                label:
-                    const Text('LINE連携コード発行', style: TextStyle(fontSize: 11)),
+                label: const Text('LINE連携コード発行', style: TextStyle(fontSize: 12)),
                 onPressed: _isIssuingCode ? null : _issueLinkingCode,
               ),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 34),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                ),
-                icon: _isSyncingLinkage
-                    ? const SizedBox(
-                        width: 13,
-                        height: 13,
-                        child: AppSpinner(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.sync, size: 15),
-                label: const Text('連携状況を同期', style: TextStyle(fontSize: 11)),
-                onPressed: _isSyncingLinkage ? null : _syncLinkage,
-              ),
-              if (isLinked)
+              if (contacts.isNotEmpty || hasLegacy)
                 OutlinedButton.icon(
+                  key: const Key('customerLineUnlinkAll'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: AppColors.error,
-                    side: BorderSide(
-                        color: AppColors.error.withValues(alpha: 0.5)),
-                    minimumSize: const Size(0, 34),
+                    side: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
+                    minimumSize: buttonSize,
+                    visualDensity: VisualDensity.standard,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                   ),
                   icon: const Icon(Icons.link_off, size: 15),
-                  label: const Text('連携解除', style: TextStyle(fontSize: 11)),
-                  onPressed: _unlinkLine,
+                  label: const Text('連携をすべて解除', style: TextStyle(fontSize: 12)),
+                  onPressed: () => _unlinkLine(),
                 ),
             ],
           ),
@@ -1266,46 +1271,22 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     }
   }
 
-  /// line_linkage を読んで Customer.lineUserId に反映する
-  Future<void> _syncLinkage() async {
-    setState(() => _isSyncingLinkage = true);
-    try {
-      final result = await VacancyNotificationService.instance.syncLinkages();
-      if (!mounted) return;
-
-      // 自分（編集中の児童）の最新値をフォームへ反映
-      final customer = widget.customer;
-      if (customer != null) {
-        final latest = CustomerService.instance.getCustomerById(customer.id);
-        final id = latest?.lineUserId ?? '';
-        _lineUserIdCtrl.text = id;
-      }
-      setState(() => _isSyncingLinkage = false);
-      _showSnack('連携状況を同期しました（${result.summaryLabel}）');
-    } on VacancyLinkageException catch (e) {
-      if (!mounted) return;
-      setState(() => _isSyncingLinkage = false);
-      _showSnack(e.message, isError: true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isSyncingLinkage = false);
-      _showSnack('連携状況の同期に失敗しました。通信状況を確認してください。', isError: true);
-    }
-  }
-
-  /// 連携を解除する
-  Future<void> _unlinkLine() async {
+  /// 連携を解除する（[contactId] を指定すればその保護者だけ）
+  Future<void> _unlinkLine({String? contactId}) async {
     final customer = widget.customer;
     if (customer == null) return;
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('LINE連携を解除しますか？'),
-        content: const Text(
-          '解除すると、このご家庭には空き枠通知が送れなくなります。\n'
-          '再連携するには新しい連携コードの発行が必要です。',
-          style: TextStyle(fontSize: 12, height: 1.6),
+        title: Text(contactId == null ? 'LINE連携をすべて解除しますか？' : 'この保護者の連携を外しますか？'),
+        content: Text(
+          contactId == null
+              ? '解除すると、このご家庭には LINE のお知らせが送れなくなります。\n'
+                  '再連携するには新しい連携コードの発行が必要です。'
+              : 'この保護者には、この児童についての LINE のお知らせが届かなくなります。\n'
+                  'ほかの保護者の連携はそのままです。',
+          style: const TextStyle(fontSize: 12, height: 1.6),
         ),
         actions: [
           TextButton(
@@ -1323,10 +1304,10 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
     if (ok != true || !mounted) return;
 
     try {
-      await VacancyNotificationService.instance.unlink(customer.id);
+      await VacancyNotificationService.instance.unlink(customer.id, contactId: contactId);
       if (!mounted) return;
-      setState(() => _lineUserIdCtrl.text = '');
-      _showSnack('LINE連携を解除しました');
+      if (contactId == null) setState(() => _lineUserIdCtrl.text = '');
+      _showSnack(contactId == null ? 'LINE連携を解除しました' : '保護者の連携を外しました');
     } on VacancyLinkageException catch (e) {
       if (!mounted) return;
       _showSnack(e.message, isError: true);

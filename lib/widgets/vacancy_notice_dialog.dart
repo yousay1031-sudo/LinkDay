@@ -357,7 +357,7 @@ class _VacancyNoticeDialogState extends State<VacancyNoticeDialog> {
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
         subtitle: Text(
           '残${c.remainingProjected}日 ・ ${c.regularDaysLabel} ・ '
-          '${VacancyNotificationService.maskLineUserId(c.lineUserId)}',
+          '${c.linkLabel}',
           style: const TextStyle(
               fontSize: 11, color: AppColors.onSurfaceVariant),
         ),

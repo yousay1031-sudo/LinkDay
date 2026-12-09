@@ -8,6 +8,8 @@ import '../data/fs_values.dart';
 import '../models/app_settings.dart';
 import '../services/app_version.dart';
 import 'school_times_screen.dart';
+import 'line_automation_screen.dart';
+import '../services/line_service.dart';
 import '../verify/verify_config.dart';
 import '../verify/verify_faults.dart';
 import '../data/staff_session.dart';
@@ -652,6 +654,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 16),
                   _buildAdminLineUserIdSection(),
                   const SizedBox(height: 16),
+                  _buildLineAutomationSection(),
+                  const SizedBox(height: 16),
                   _buildApiKeySection(),
                   const SizedBox(height: 16),
                   _buildAppInfoSection(),
@@ -1233,6 +1237,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   // ── セクション: 管理者 LINE userId（Day 15）──────────────────
+
+  // ── セクション: 保護者への LINE の自動送信（段3-0）──────────────
+  Widget _buildLineAutomationSection() {
+    return ListenableBuilder(
+      listenable: LineService.instance,
+      builder: (context, _) {
+        final a = LineService.instance.automation;
+        final u = LineService.instance.usage;
+        return _SectionCard(
+          title: '保護者への LINE の自動送信',
+          icon: Icons.schedule_send_outlined,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '週の入力の依頼・当日の確認を送る曜日と時刻、再送、期日、文面、月の通数の上限を決めます。'
+                '（今は${a.enabled ? '使う' : '使わない'}設定。今月 ${u?.count ?? 0}通 / 上限 ${u?.limit ?? a.monthlyLimit}通）',
+                key: const Key('settingsLineAutomationSummary'),
+                style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('settingsLineAutomation'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                icon: const Icon(Icons.tune),
+                label: const Text('LINE の自動送信を開く'),
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const LineAutomationScreen())),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 
   Widget _buildAdminLineUserIdSection() {
     return _SectionCard(

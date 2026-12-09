@@ -9,7 +9,9 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../models/app_settings.dart';
 import '../models/notification_log.dart';
 import 'attendance_service.dart';
+import '../data/facility_context.dart';
 import 'customer_service.dart';
+import 'line_service.dart';
 import 'monthly_usage_service.dart';
 import 'settings_service.dart';
 
@@ -23,15 +25,25 @@ import 'settings_service.dart';
 ///   b. 欠席者本人ではない
 ///   c. MonthlyUsageService の remainingProjected > 0（支給量に余裕がある）
 ///   d. 在籍中（isActive）
-/// そのうち lineUserId が登録済みのものが送信対象（[canNotify] == true）。
-/// 未登録のものは「LINE未連携」として分離表示し、電話案内の参考にする。
+/// そのうち LINE とつながっているものが送信対象（[canNotify] == true）。
+/// つながっていないものは「LINE未連携」として分離表示し、電話案内の参考にする。
+///
+/// 段3-0（2026-12-09）: つながりは保護者ごと（facilities/{f}/lineLinkStatus）。送り先の LINE の ID は
+/// Functions が引くので、アプリは児童だけを渡す。古い形の連携（顧客の文書の lineUserId）も
+/// 「連携済み（古い形）」として送れる（Functions が予備として読む）。
 @immutable
 class VacancyCandidate {
   final String customerId;
   final String childName;
 
-  /// 登録済み LINE userId（未連携なら null）
+  /// 古い形の連携の LINE userId（段3-0 より前の連携・取り込み。無ければ null。送信には使わない）
   final String? lineUserId;
+
+  /// 段3-0: 保護者ごとのつながりがある（ブロックしていない保護者が 1 人以上）
+  final bool linkedByContact;
+
+  /// 段3-0: つながっている保護者の数（ブロック中を除く）
+  final int contactCount;
 
   /// 見込み残日数（MonthlyUsage.remainingProjected）
   final int remainingProjected;
@@ -49,10 +61,22 @@ class VacancyCandidate {
     required this.remainingProjected,
     required this.regularDays,
     this.existingLog,
+    this.linkedByContact = false,
+    this.contactCount = 0,
   });
 
-  /// LINE 連携済みか
-  bool get isLinked => lineUserId != null && lineUserId!.isNotEmpty;
+  /// LINE 連携済みか（保護者ごとのつながり、または古い形の連携）
+  bool get isLinked =>
+      linkedByContact || (lineUserId != null && lineUserId!.trim().isNotEmpty);
+
+  /// 一覧に出す連携の言葉（生の LINE の ID は出さない）
+  String get linkLabel {
+    if (linkedByContact) {
+      return contactCount >= 2 ? 'LINE 連携済み（保護者 $contactCount人）' : 'LINE 連携済み';
+    }
+    if (isLinked) return 'LINE 連携済み（古い形）';
+    return 'LINE 未連携';
+  }
 
   /// 既に通知済み（クライアント側の二重送信ブロック対象）
   bool get alreadyNotified {
@@ -147,7 +171,10 @@ class VacancySendResult {
   /// 送信そのものが失敗した場合のエラー（認証切れ・通信断など）
   final String? fatalError;
 
-  const VacancySendResult({required this.items, this.fatalError});
+  /// 段3-0: 月の通数の上限に達して、送らずに止めたものがある
+  final bool quotaStopped;
+
+  const VacancySendResult({required this.items, this.fatalError, this.quotaStopped = false});
 
   int get sentCount =>
       items.where((e) => e.status == NotificationStatus.sent).length;
@@ -166,7 +193,8 @@ class VacancySendResult {
     final parts = <String>['成功 $sentCount件'];
     if (failedCount > 0) parts.add('失敗 $failedCount件');
     if (duplicateCount > 0) parts.add('送信済み $duplicateCount件');
-    if (invalidCount > 0) parts.add('ID不正 $invalidCount件');
+    if (invalidCount > 0) parts.add('未連携・ID不正 $invalidCount件');
+    if (quotaStopped) parts.add('月の通数の上限のため一部を送っていません');
     return parts.join(' / ');
   }
 }
@@ -198,6 +226,9 @@ class VacancyNotificationService {
 
   /// Callable Function 名
   static const String callableName = 'sendVacancyNotice';
+
+  /// 段3-0: 児童と保護者のつながりを外す Callable
+  static const String unlinkCallableName = 'lineUnlink';
 
   /// Firestore コレクション名（functions/src/config.ts と一致必須）
   static const String colLineLinkage = 'line_linkage';
@@ -295,11 +326,15 @@ class VacancyNotificationService {
 
       final log = _box.get(NotificationLog.makeBoxKey(dateKey, c.id));
       final lineId = (c.lineUserId ?? '').trim();
+      final status = LineService.instance.statusOf(c.id);
+      final byContact = status != null && status.linked;
 
       final candidate = VacancyCandidate(
         customerId: c.id,
         childName: c.name,
         lineUserId: lineId.isEmpty ? null : lineId,
+        linkedByContact: byContact,
+        contactCount: byContact ? status.activeCount : 0,
         remainingProjected: usage.remainingProjected,
         regularDays: List<int>.unmodifiable(c.regularDays),
         existingLog: log,
@@ -379,10 +414,10 @@ class VacancyNotificationService {
       // 応募の確定・取り消しを管理者へ通知する宛先。サーバー側でも形式検証する。
       if (settings.hasAdminLineUserId)
         'adminLineUserId': settings.adminLineUserId!.trim(),
+      // 段3-0: 送り先の LINE の ID は渡さない（Functions が事業所のつながりから引く）
       'recipients': targets
           .map((c) => {
                 'customerId': c.customerId,
-                'lineUserId': c.lineUserId,
                 'childName': c.childName,
               })
           .toList(),
@@ -412,7 +447,7 @@ class VacancyNotificationService {
         ));
         continue;
       }
-      if (!isValidLineUserId(c.lineUserId)) {
+      if (!c.linkedByContact && !isValidLineUserId(c.lineUserId)) {
         blocked.add(VacancySendResultItem(
           customerId: c.customerId,
           childName: c.childName,
@@ -472,6 +507,7 @@ class VacancyNotificationService {
 
       final items = <VacancySendResultItem>[...blocked];
       final data = res.data;
+      final quotaStopped = data is Map && data['quotaStopped'] == true;
       final rawResults = (data is Map) ? data['results'] : null;
 
       if (rawResults is List) {
@@ -512,13 +548,14 @@ class VacancyNotificationService {
             status: status,
             httpStatus: httpStatus,
             error: (error == null || error == 'null') ? null : error,
-            lineUserIdSuffix: _suffix(target.lineUserId),
+            lineUserIdSuffix:
+                target.linkedByContact ? null : _suffix(target.lineUserId),
             message: message,
           ));
         }
       }
 
-      final out = VacancySendResult(items: items);
+      final out = VacancySendResult(items: items, quotaStopped: quotaStopped);
       debugPrint('[VacancyNotification] sendNotices $dateKey: ${out.summaryLabel}');
       return out;
     } on FirebaseFunctionsException catch (e) {
@@ -684,6 +721,8 @@ class VacancyNotificationService {
       try {
         await ref.set({
           'code': code,
+          // 段3-0: 事業所を書く（LINE で連携したとき、この事業所の保護者ごとのつながりに入る）
+          'facilityId': FacilityContext.instance.facilityId,
           'customerId': customerId,
           'childName': childName,
           'createdAt': Timestamp.fromDate(now),
@@ -702,79 +741,45 @@ class VacancyNotificationService {
     throw const VacancyLinkageException('連携コードの発行に失敗しました。');
   }
 
-  /// Firestore の line_linkage を読んで、連携済み児童の lineUserId を
-  /// Hive の Customer に反映する
+  /// 連携を外す（段3-0）。
   ///
-  /// 【優先順位】
-  /// line_linkage（保護者が LINE 上で実際に連携したもの）を
-  /// Day 7 インポートの lineUserId より優先し、上書き保存する。
-  /// インポート値は手入力・CSV 由来で誤りの可能性があるため。
-  ///
-  /// 戻り値: 更新した件数
-  Future<LinkageSyncResult> syncLinkages() async {
-    if (!_remoteEnabled) {
-      throw const VacancyLinkageException('オフラインのため同期できません。');
-    }
-    try {
-      final snap = await FirebaseFirestore.instance
-          .collection(colLineLinkage)
-          .get();
-
-      int updated = 0;
-      int unchanged = 0;
-      int notFound = 0;
-
-      for (final doc in snap.docs) {
-        final data = doc.data();
-        final customerId = (data['customerId'] ?? doc.id).toString();
-        final lineUserId = (data['lineUserId'] ?? '').toString().trim();
-        if (!isValidLineUserId(lineUserId)) continue;
-
-        final customer = CustomerService.instance.getCustomerById(customerId);
-        if (customer == null) {
-          notFound++;
-          continue;
-        }
-        if (customer.lineUserId == lineUserId) {
-          unchanged++;
-          continue;
-        }
-        customer.lineUserId = lineUserId;
-        customer.updatedAt = DateTime.now();
-        await CustomerService.instance.updateCustomer(customer);
-        updated++;
-      }
-
-      final result = LinkageSyncResult(
-        total: snap.docs.length,
-        updated: updated,
-        unchanged: unchanged,
-        notFound: notFound,
-      );
-      debugPrint('[VacancyNotification] syncLinkages: $result');
-      return result;
-    } on FirebaseException catch (e) {
-      throw VacancyLinkageException('連携状況の同期に失敗しました（${e.code}）。');
-    }
-  }
-
-  /// 指定児童の連携を解除する（Firestore + Hive の lineUserId クリア）
-  Future<void> unlink(String customerId) async {
+  ///  - 保護者ごとのつながり: Functions（lineUnlink）で外す。[contactId] を指定すればその保護者だけ、
+  ///    無ければその児童の保護者を全員外す（つながりはアプリから書けない）。
+  ///  - 古い形の連携（最上位の line_linkage・顧客の文書の lineUserId）: [contactId] が無いときだけ、
+  ///    今までどおりアプリが消す。
+  Future<void> unlink(String customerId, {String? contactId}) async {
     if (_remoteEnabled) {
       try {
-        await FirebaseFirestore.instance
-            .collection(colLineLinkage)
-            .doc(customerId)
-            .delete();
-      } on FirebaseException catch (e) {
-        throw VacancyLinkageException('連携解除に失敗しました（${e.code}）。');
+        await FirebaseFunctions.instanceFor(region: functionsRegion)
+            .httpsCallable(unlinkCallableName,
+                options: HttpsCallableOptions(timeout: const Duration(seconds: 30)))
+            .call<dynamic>({
+          'customerId': customerId,
+          if (contactId != null) 'contactId': contactId,
+        });
+      } on FirebaseFunctionsException catch (e) {
+        throw VacancyLinkageException(_localizeFunctionsException(e));
+      } catch (e) {
+        throw VacancyLinkageException(localizeSendError(e));
+      }
+      if (contactId == null) {
+        try {
+          await FirebaseFirestore.instance
+              .collection(colLineLinkage)
+              .doc(customerId)
+              .delete();
+        } on FirebaseException catch (e) {
+          throw VacancyLinkageException('連携解除に失敗しました（${e.code}）。');
+        }
       }
     }
-    final customer = CustomerService.instance.getCustomerById(customerId);
-    if (customer != null) {
-      customer.lineUserId = null;
-      customer.updatedAt = DateTime.now();
-      await CustomerService.instance.updateCustomer(customer);
+    if (contactId == null) {
+      final customer = CustomerService.instance.getCustomerById(customerId);
+      if (customer != null && (customer.lineUserId ?? '').isNotEmpty) {
+        customer.lineUserId = null;
+        customer.updatedAt = DateTime.now();
+        await CustomerService.instance.updateCustomer(customer);
+      }
     }
     debugPrint('[VacancyNotification] unlinked: $customerId');
   }
@@ -799,33 +804,4 @@ class VacancyLinkageException implements Exception {
   const VacancyLinkageException(this.message);
   @override
   String toString() => message;
-}
-
-/// 連携状況同期の結果
-@immutable
-class LinkageSyncResult {
-  final int total;
-  final int updated;
-  final int unchanged;
-  final int notFound;
-
-  const LinkageSyncResult({
-    required this.total,
-    required this.updated,
-    required this.unchanged,
-    required this.notFound,
-  });
-
-  String get summaryLabel {
-    final parts = <String>['連携 $total件'];
-    parts.add('更新 $updated件');
-    if (unchanged > 0) parts.add('変更なし $unchanged件');
-    if (notFound > 0) parts.add('該当児童なし $notFound件');
-    return parts.join(' / ');
-  }
-
-  @override
-  String toString() =>
-      'LinkageSyncResult(total=$total, updated=$updated, '
-      'unchanged=$unchanged, notFound=$notFound)';
 }
