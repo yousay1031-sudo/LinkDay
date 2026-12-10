@@ -18,6 +18,8 @@
 //   LINKDAY_LINE_PROJECT=demo-linkday node tool/verify/weekly_request_emulator.cjs --app
 //     検証データの事業所で、来週の提出状況を作る（画面で見る用）。設定の「自動送信を使う」
 //     「週の依頼を使う」を入れ、期日を「今日の今の時刻の少し前」にする（期日を過ぎた未提出を見るため）。
+//     段3-B: 承認の画面で、注意の 4 種類（定員を超える・契約していない曜日・遅れ・職員が変更済み）と
+//     「出し直し」がそれぞれ出るようにする（その日の定員を設定で合わせ、1 人の予定を職員が手で変えた形にする）。
 'use strict';
 const path = require('node:path');
 
@@ -36,13 +38,14 @@ process.env.METADATA_SERVER_DETECTION = 'none';
 const req = require('node:module').createRequire(path.join(ROOT, 'functions', 'package.json'));
 const lib = (m) => require(path.join(ROOT, 'functions', 'lib', m));
 const {initializeApp} = req('firebase-admin/app');
-const {getFirestore} = req('firebase-admin/firestore');
+const {getFirestore, FieldValue} = req('firebase-admin/firestore');
 const {setLineApiForTest} = lib('line/client.js');
 const {processWebhookEvents} = lib('lineWebhook.js');
 const {runLineTick, jstParts} = lib('lineTick.js');
 const {monthKeyJst} = lib('line/usage.js');
 const {sanitizeLineAutomation} = lib('line/automationSettings.js');
 const wk = lib('weeklyRequest.js');
+const ap = lib('weeklyApproval.js');
 
 initializeApp({projectId: PROJECT});
 const db = getFirestore();
@@ -224,7 +227,48 @@ async function runIsolated() {
   try { await wk.handleWeeklyResend(callable({customerId: 'k-sib1'}, 'other-uid'), db, TOKEN, LIFF, at(13, '12:00')); } catch (e) { noMember = String(e.code); }
   check('所属の無い人は送り直せない', noMember === 'permission-denied', noMember);
 
-  // 7. 通数と生の ID
+  // 7. 承認の結果の知らせ（段3-B）。承認の欄はアプリが書く形をここで置く
+  await form({action: 'submit', idToken: 'verify:1', f: FAC, w: week.weekKey, children: [
+    {customerId: 'k-sib1', days: days6(week, [true, false, true, false, true, false])},
+    {customerId: 'k-sib2', days: days6(week, [true, false, true, false, true, false])},
+  ]}, at(13, '20:00'));
+  const setApproval = async (cid, kinds, state) => {
+    const x = await sub(FAC, week.weekKey, cid);
+    const days = Object.fromEntries(x.days.map((d, i) => [d.date, {
+      decision: kinds[i] ?? 'approved', use: d.use, typeId: d.typeId ?? null, typeName: d.typeName ?? null,
+      time: kinds[i] === 'modified' ? '16:00' : (d.time ?? null), pickupTime: kinds[i] === 'modified' ? '16:00' : null,
+    }]));
+    await fcol(FAC, 'weeklySubmissions').doc(`${week.weekKey}_${cid}`).set({approval: {
+      revision: x.revision, days, previous: null, previousRevision: null, state, complete: true,
+      notify: kinds.some((k) => k && k !== 'approved'), decidedAt: at(13, '22:00'), staffId: 's-v', staffName: '検証の職員',
+    }}, {merge: true});
+  };
+  await setApproval('k-sib1', ['skipped'], 'partial');
+  await setApproval('k-sib2', [null, null, 'modified'], 'approved');
+  await setApproval('k-other', [], 'approved');
+  const notice = (ids) => ap.handleWeeklyApprovalNotice(callable({weekKey: week.weekKey, customerIds: ids}, 'staff-uid'), db, TOKEN, at(13, '22:01'));
+  const b0 = pushes().length;
+  const n1 = await notice(['k-sib1', 'k-sib2', 'k-other']);
+  const np = pushes().slice(b0);
+  const npText = JSON.stringify(np[0] ?? {});
+  check('承認の結果: 見送り・直しのある家庭だけ・きょうだいは 1 通（すべて申請どおりの家庭には送らない）',
+    np.length === 1 && np[0].to === mask(P(1)) && n1.sent === 1 && n1.notNeeded === 1, JSON.stringify(n1));
+  check('承認の結果: 文面に児童ごとの見送り・直し', npText.includes('見送りました') && npText.includes('直しました'));
+  const n2 = await notice(['k-sib1', 'k-sib2']);
+  check('同じ承認は 2 度知らせない', pushes().length === b0 + 1, JSON.stringify(n2));
+  const rn = (await sub(FAC, week.weekKey, 'k-sib1'))?.resultNotice;
+  check('知らせの記録（送った・止まっていない）', rn?.sent === 1 && rn?.stopped === false, JSON.stringify(rn));
+  let otherFac = '';
+  try { await ap.handleWeeklyApprovalNotice(callable({weekKey: week.weekKey, customerIds: ['k-sib1']}, 'other-uid'), db, TOKEN); } catch (e) { otherFac = String(e.code); }
+  check('承認の結果: 所属の無い人は送れない', otherFac === 'permission-denied', otherFac);
+  await form({action: 'submit', idToken: 'verify:1', f: FAC, w: week.weekKey, children: [
+    {customerId: 'k-sib1', days: days6(week, [false, false, true, false, true, false])},
+  ]}, at(13, '20:30'));
+  const rs = await sub(FAC, week.weekKey, 'k-sib1');
+  check('承認のあとに出し直すと、承認の欄は残り（前の承認）、申請の回が進む（承認待ちに戻る）',
+    rs.revision === 2 && rs.approval?.revision === 1 && rs.approval?.state === 'partial', `rev=${rs.revision} ap=${rs.approval?.revision}`);
+
+  // 8. 通数と生の ID
   const usage = (await fcol(FAC, 'lineUsage').doc(monthKeyJst(at(12, '19:00'))).get()).data();
   check('今月の通数は push の数', usage?.count === pushes().length, `${usage?.count} / ${pushes().length}`);
   const hits = await rawIdOutsideContacts(FAC);
@@ -265,18 +309,46 @@ async function runApp() {
   await linkByCode(P(9), blocked.id, fid); // ブロック中 → LINE 未連携
   await processWebhookEvents(db, TOKEN, [unfollowEv(P(9))], SECRET);
   const week = wk.targetWeekOf(now);
+  // 段3-B: 承認の画面のダミー。来週の予定（seed が定期利用曜日から作る）を見て選ぶ
+  const entries = (await fcol(fid, 'scheduleEntries').where('weekKey', '==', week.weekKey).get()).docs.map((d) => d.data());
+  const has = (cid, date) => entries.some((e) => e.customerId === cid && e.date === date && e.status !== 'cancelled');
+  const i1 = week.days.findIndex((d) => has(s1.id, d)); // 職員が変更済みにする日
+  const rd2 = s2.data().regularDays ?? [];
+  const i2 = week.days.findIndex((_d, i) => !rd2.includes(i + 1)); // 契約していない曜日
+  if (i1 < 0 || i2 < 0) throw new Error('来週の予定が見つかりません（seed を先に）');
+  const cap = Math.max(1, entries.filter((e) => e.date === week.days[i2] && e.status !== 'cancelled').length);
+  await sref.set({maxStudentsPerDay: cap}, {merge: true}); // その日をちょうど定員に → 足すと超える
   // 依頼（期日の 1 時間前）と、最後の再送（期日の 30 分前）
   const before = new Date(now.getTime() - 80 * 60000);
   await wk.sendWeekly(db, {facilityId: fid, settings, now: before, accessToken: TOKEN, liffId: LIFF, kind: 'request'});
   // きょうだいは期日の前に提出、保護者 2 人の児童は 2 人目が出し直し、もう 1 人は期日のあとに提出（遅れ）
   const pattern = (use) => week.days.map((date, i) => ({date, use: use[i]}));
+  const p1 = pattern([true, false, true, false, true, false]);
+  p1[i1] = {date: week.days[i1], use: true, time: '15:10'};
+  const p2 = pattern([true, true, false, false, true, false]);
+  p2[i2] = {date: week.days[i2], use: true};
   await form({action: 'submit', idToken: 'verify:1', f: fid, w: week.weekKey, children: [
-    {customerId: s1.id, days: pattern([true, false, true, false, true, false])},
-    {customerId: s2.id, days: pattern([true, true, false, false, true, false])},
+    {customerId: s1.id, days: p1},
+    {customerId: s2.id, days: p2},
   ]}, new Date(now.getTime() - 60 * 60000));
+  // 職員がその日の予定を手で 13:00 にした（申請の 15:10 と違う → 職員が変更済み）
+  await fcol(fid, 'scheduleEntries').doc(`${week.days[i1]}_${s1.id}`).set({
+    pickupTime: '13:00', pickupTimeSource: 'manual', updatedAt: FieldValue.serverTimestamp(),
+    updatedByStaffName: '検証の職員', updatedByStaffId: null,
+  }, {merge: true});
   await form({action: 'submit', idToken: 'verify:2', f: fid, w: week.weekKey, children: [
     {customerId: two.id, days: pattern([true, true, true, true, true, false])},
   ]}, new Date(now.getTime() - 50 * 60000));
+  // 職員がすべて承認した（アプリが書く形）→ そのあと 2 人目の保護者が出し直す → 「出し直し」
+  {
+    const x = await sub(fid, week.weekKey, two.id);
+    await fcol(fid, 'weeklySubmissions').doc(`${week.weekKey}_${two.id}`).set({approval: {
+      revision: x.revision,
+      days: Object.fromEntries(x.days.map((d) => [d.date, {decision: 'approved', use: d.use, typeId: null, typeName: null, time: null, pickupTime: null}])),
+      previous: null, previousRevision: null, state: 'approved', complete: true, notify: false,
+      decidedAt: new Date(now.getTime() - 45 * 60000), staffId: null, staffName: '検証の職員',
+    }}, {merge: true});
+  }
   await form({action: 'submit', idToken: 'verify:3', f: fid, w: week.weekKey, children: [
     {customerId: two.id, days: pattern([false, true, false, true, false, true])},
   ]}, new Date(now.getTime() - 40 * 60000));
@@ -291,7 +363,9 @@ async function runApp() {
   const st = async (c) => (await sub(fid, week.weekKey, c.id)) ?? {};
   const want = [
     [s1, (x) => x.status === 'submitted' && !x.late, '提出済み'],
-    [two, (x) => x.status === 'submitted' && x.revision === 2, '提出済み（2 回目・後に出した方）'],
+    [two, (x) => x.status === 'submitted' && x.revision === 2 && x.approval?.revision === 1, '出し直し（承認のあと・2 回目）'],
+    [s1, (x) => x.days?.[i1]?.time === '15:10', `職員が変更済み（${week.days[i1]}: 申請 15:10・予定は手で 13:00）`],
+    [s2, (x) => x.days?.[i2]?.use === true, `契約していない曜日・定員を超える（${week.days[i2]}・定員 ${cap}名）`],
     [late, (x) => x.status === 'submitted' && x.late === true, '提出済み・遅れ'],
     [wait1, (x) => x.status === 'not_submitted' && x.noticeCount === 2, '未提出（期日を過ぎた・知らせ 2 回）'],
     [blocked, (x) => x.status === 'not_linked', 'LINE 未連携（ブロック中）'],
