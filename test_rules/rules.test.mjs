@@ -1272,3 +1272,75 @@ describe('保護者向け LINE の土台（段3-0。2026-12-09）', () => {
       audited({ lineAutomation: { enabled: true } }), { merge: true }));
   });
 });
+
+describe('利用当日の確認（段3-C。2026-12-10）', () => {
+  const C = 'e'.repeat(32); // 連絡先の伏せた印（形式だけ）
+  const D = '2026-12-10';
+  const P = (id) => `facilities/${FAC}/pickupConfirmations/${id}`;
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      // Functions が作った記録（送った・LINE で中止）
+      await setDoc(doc(db, P(`${D}_d1`)), {
+        date: D, customerId: 'd1', customerName: '架空 一', status: 'sent', contactId: C, sendCount: 1,
+      });
+      await setDoc(doc(db, P(`${D}_d2`)), {
+        date: D, customerId: 'd2', customerName: '架空 二', status: 'cancelled', cancelSource: 'line',
+      });
+    });
+  });
+  const action = (kind, extra = {}) => ({
+    staffAction: { kind, at: serverTimestamp(), staffId: 's-1', staffName: '職員 冬子', ...extra },
+  });
+
+  test('所属する職員は読める。ほかの事業所・所属の無いアカウントは読めない', async () => {
+    await assertSucceeds(getDoc(doc(memberA(), P(`${D}_d1`))));
+    await assertSucceeds(getDocs(collection(memberA(), `facilities/${FAC}/pickupConfirmations`)));
+    for (const db of [memberB(), noMembership()]) await assertFails(getDoc(doc(db, P(`${D}_d1`))));
+  });
+
+  test('職員は担当者の記録付きで「電話で確認した」「電話で中止」を付けられる', async () => {
+    await assertSucceeds(updateDoc(doc(memberA(), P(`${D}_d1`)), audited({ status: 'phone_ok', ...action('phone_ok') })));
+    await assertSucceeds(updateDoc(doc(memberA(), P(`${D}_d1`)), audited({ status: 'cancelled', ...action('phone_cancel') })));
+  });
+
+  test('まだ記録の無い児童にも電話の結果を付けられる（文書の名前は日付_児童）', async () => {
+    const data = { date: D, customerId: 'd3', customerName: '架空 三', status: 'phone_ok', ...action('phone_ok'), createdAt: serverTimestamp() };
+    await assertFails(setDoc(doc(memberA(), P(`${D}_d4`)), audited(data)));
+    await assertSucceeds(setDoc(doc(memberA(), P(`${D}_d3`)), audited(data)));
+  });
+
+  test('電話の欄以外・ほかの状態・担当者の記録と違う印・記録なしは拒否。LINE で中止の記録は変えられない。消せない', async () => {
+    const ref = doc(memberA(), P(`${D}_d1`));
+    await assertFails(updateDoc(ref, audited({ status: 'yes', ...action('phone_ok') })));
+    await assertFails(updateDoc(ref, audited({ status: 'phone_ok', ...action('phone_cancel') })));
+    await assertFails(updateDoc(ref, audited({ status: 'phone_ok', ...action('phone_ok', { staffName: '別の人' }) })));
+    await assertFails(updateDoc(ref, audited({ status: 'phone_ok', contactId: 'f'.repeat(32), ...action('phone_ok') })));
+    await assertFails(updateDoc(ref, { status: 'phone_ok', ...action('phone_ok') }));
+    await assertFails(updateDoc(doc(memberA(), P(`${D}_d2`)), audited({ status: 'phone_ok', ...action('phone_ok') })));
+    await assertFails(deleteDoc(ref));
+    await assertFails(updateDoc(doc(memberB(), P(`${D}_d1`)), audited({ status: 'phone_ok', ...action('phone_ok') })));
+  });
+
+  test('当日の確認を送る保護者は、職員が連絡先の印で選べる（ほかの項目・形の違う値は拒否）', async () => {
+    const T = `facilities/${FAC}/lineConfirmTargets/d1`;
+    await assertSucceeds(setDoc(doc(memberA(), T), audited({ customerId: 'd1', contactId: C })));
+    await assertSucceeds(getDoc(doc(memberA(), T)));
+    await assertSucceeds(setDoc(doc(memberA(), T), audited({ customerId: 'd1', contactId: null })));
+    await assertFails(setDoc(doc(memberA(), T), audited({ customerId: 'd1', contactId: 'U' + '1'.repeat(32) })));
+    await assertFails(setDoc(doc(memberA(), T), audited({ customerId: 'd2', contactId: C })));
+    await assertFails(setDoc(doc(memberA(), T), audited({ customerId: 'd1', contactId: C, lineUserId: 'x' })));
+    await assertFails(setDoc(doc(memberA(), T), { customerId: 'd1', contactId: C }));
+    await assertFails(deleteDoc(doc(memberA(), T)));
+    await assertFails(getDoc(doc(memberB(), T)));
+  });
+
+  test('当日の中止で予定・出席を書く項目（lineDayCancel）は Functions が書く。職員の予定の直しは今までどおり', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `facilities/${FAC}/scheduleEntries/${D}_d2`), {
+        date: D, customerId: 'd2', status: 'cancelled', lineDayCancel: { source: 'line', prev: { status: 'planned' } },
+      });
+    });
+    await assertSucceeds(updateDoc(doc(memberA(), `facilities/${FAC}/scheduleEntries/${D}_d2`), audited({ status: 'planned' })));
+  });
+});
