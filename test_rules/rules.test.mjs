@@ -1388,3 +1388,63 @@ describe('週の依頼・週の提出（段3-A。2026-12-10）', () => {
     await assertFails(setDoc(doc(memberA(), `facilities/${FAC}/weeklyResendMarks/x`), audited({ customerId: 'd1' })));
   });
 });
+
+describe('週の申請の承認（段3-B。2026-12-10）', () => {
+  const W = '2026-W51';
+  const S = (id) => `facilities/${FAC}/weeklySubmissions/${id}`;
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, S(`${W}_d1`)), {
+        weekKey: W, customerId: 'd1', customerName: '架空 一', status: 'submitted', late: false,
+        days: [{ date: '2026-12-14', use: true, typeId: null, typeName: null, time: null }],
+        revision: 2, noticeCount: 0, approval: null, resultNotice: null,
+      });
+      await setDoc(doc(db, S(`${W}_d2`)), {
+        weekKey: W, customerId: 'd2', customerName: '架空 二', status: 'not_submitted', revision: 0,
+      });
+    });
+  });
+  const approval = (extra = {}) => ({
+    revision: 2,
+    days: { '2026-12-14': { decision: 'approved', use: true, typeId: null, typeName: null, time: null, pickupTime: null } },
+    previous: null,
+    previousRevision: null,
+    state: 'pending',
+    complete: false,
+    notify: false,
+    decidedAt: serverTimestamp(),
+    staffId: 's-1',
+    staffName: '職員 冬子',
+    ...extra,
+  });
+
+  test('職員は承認の欄を担当者の記録付きで書ける', async () => {
+    await assertSucceeds(updateDoc(doc(memberA(), S(`${W}_d1`)), audited({ approval: approval() })));
+    await assertSucceeds(updateDoc(doc(memberA(), S(`${W}_d1`)),
+      audited({ approval: approval({ state: 'partial', complete: true, notify: true }) })));
+  });
+
+  test('申請の欄・知らせの記録は書けない。担当者の記録なし・違う担当者・古い申請への承認・未提出への承認は拒否', async () => {
+    const ref = doc(memberA(), S(`${W}_d1`));
+    await assertFails(updateDoc(ref, audited({ approval: approval(), days: [] })));
+    await assertFails(updateDoc(ref, audited({ approval: approval(), revision: 3 })));
+    await assertFails(updateDoc(ref, audited({ approval: approval(), late: true })));
+    await assertFails(updateDoc(ref, audited({ resultNotice: { key: 'x', sent: 1 } })));
+    await assertFails(updateDoc(ref, { approval: approval() }));
+    await assertFails(updateDoc(ref, audited({ approval: approval({ staffName: '別の人' }) })));
+    await assertFails(updateDoc(ref, audited({ approval: approval({ staffId: 's-2' }) })));
+    await assertFails(updateDoc(ref, audited({ approval: approval({ revision: 1 }) })));
+    await assertFails(updateDoc(ref, audited({ approval: approval({ state: 'done' }) })));
+    await assertFails(updateDoc(ref, audited({ approval: approval({ extra: 1 }) })));
+    await assertFails(updateDoc(ref, audited({ approval: approval({ decidedAt: new Date('2026-01-01') }) })));
+    await assertFails(updateDoc(doc(memberA(), S(`${W}_d2`)), audited({ approval: approval({ revision: 0 }) })));
+  });
+
+  test('作る・消すことはできない。ほかの事業所は書けない', async () => {
+    await assertFails(setDoc(doc(memberA(), S(`${W}_d9`)), audited({ weekKey: W, customerId: 'd9', status: 'submitted', approval: approval() })));
+    await assertFails(deleteDoc(doc(memberA(), S(`${W}_d1`))));
+    await assertFails(updateDoc(doc(memberB(), S(`${W}_d1`)), audited({ approval: approval() })));
+    await assertFails(updateDoc(doc(noMembership(), S(`${W}_d1`)), audited({ approval: approval() })));
+  });
+});

@@ -152,6 +152,7 @@ service cloud.firestore {
     // （lineConfirmTargets。職員が選ぶ）を足した。
     // 段3-A: 週の依頼（weeklyRequests）・週の提出（weeklySubmissions。保護者の申請は Functions だけが書く。
     // 承認の欄は次の段）・手での送り直しの印（weeklyResendMarks）を足した。職員は読むだけ。
+    // 段3-B: weeklySubmissions の承認の欄（approval）だけは職員が書ける（下の validWeeklyApproval）。
     function LINE_FACILITY_COLLECTIONS() {
       return ['lineContacts', 'lineLinkStatus', 'lineMessageLog', 'lineSendMarks', 'lineUsage',
         'pickupConfirmations', 'lineConfirmTargets',
@@ -192,6 +193,29 @@ service cloud.firestore {
         && d.diff(resource.data).affectedKeys().hasOnly(['status', 'staffAction',
              'updatedAt', 'updatedByStaffId', 'updatedByStaffName'])
         && validPickupStaffAction(d);
+    }
+
+    // ── 週の申請の承認（段3-B）──────────────────────────────
+    // 保護者の申請（weeklySubmissions）に、職員が書けるのは承認の欄（approval）と担当者の記録だけ。
+    // 申請の欄（日ごとの内容・revision・提出の時刻など）と、知らせの記録（resultNotice）は書けない。
+    // 承認は今の申請（revision が同じ）にだけ付けられる（出し直された古い申請には付けられない）。
+    function validWeeklyApproval() {
+      let d = request.resource.data;
+      let a = d.approval;
+      return resource.data.status == 'submitted'
+        && d.diff(resource.data).affectedKeys().hasOnly(['approval',
+             'updatedAt', 'updatedByStaffId', 'updatedByStaffName'])
+        && a is map
+        && a.keys().hasOnly(['revision', 'days', 'previous', 'previousRevision', 'state',
+             'complete', 'notify', 'decidedAt', 'staffId', 'staffName'])
+        && a.revision == resource.data.revision
+        && a.days is map && a.days.size() <= 7
+        && (a.get('previous', null) == null || a.previous is map)
+        && a.state in ['pending', 'approved', 'partial', 'skipped']
+        && a.complete is bool && a.notify is bool
+        && a.decidedAt == request.time
+        && a.get('staffId', null) == d.get('updatedByStaffId', null)
+        && a.staffName == d.updatedByStaffName;
     }
 
     // ── 個別支援計画（ステップ3）──────────────────────────────
@@ -389,7 +413,9 @@ service cloud.firestore {
       }
       match /weeklySubmissions/{docId} {
         allow read: if isMemberOf(facilityId);
-        allow write: if false;
+        // 段3-B: 職員は承認の欄だけ（担当者の記録付き）。作る・消すのは Functions だけ
+        allow update: if isMemberOf(facilityId) && hasAudit() && validWeeklyApproval();
+        allow create, delete: if false;
       }
       // 段3-A: 手での送り直しの印（Functions だけ。職員も読まない）
       match /weeklyResendMarks/{markId} {
