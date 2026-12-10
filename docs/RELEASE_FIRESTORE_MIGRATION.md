@@ -1034,3 +1034,155 @@ ID トークンをサーバーに送る https://developers.line.biz/ja/docs/liff
 - 入力は「申請」のまま。予定とお迎えの時刻への書き込み、見送り・直しの知らせは次の段（3-B）。
 - 保護者が 2 人のときは両方に送り、後に出した方を使う（前の内容は履歴に 20 件まで残る）。
 - 入力は対象の週の月曜 0:00 で締め切る（そのあとは「施設へお電話ください」）。期日はその前の目安で、過ぎても受け付けて「遅れ」と記録する。
+
+---
+
+# 本番への反映手順（ステップ12：週の申請の承認と、段3-0・3-C・3-A・3-B をまとめて反映する最終の順番）
+
+作成 2026-12-10。**作成時点では何も本番に反映していない**（deploy・LINE や Firebase のコンソールでの設定・main への反映は未実施）。実施は承認を得たうえで、人が行う。
+
+> ## ⚠ 反映のコマンドが変わった（段3-A から）
+> - `firebase.json` の Hosting を **2 つの場所**（`app` = 職員のアプリ、`liff` = 保護者の入力ページ）に分けた。
+> - **`firebase deploy --only hosting` と書かない**（2 つとも反映される）。**必ず `hosting:app` か `hosting:liff` を付ける。**
+> - ステップ9（S9-2 の 4）・ステップ10（S10-2 の 3）の `--only hosting` は、**この S12-2 の `hosting:app` に読み替える**。
+> - **段3-0・3-C・3-A・3-B は、このステップ12 の S12-2 の順番で一度に反映する。** ステップ9・10・11 の「反映の順番」は使わない（それぞれの「公開後の確認」「LINE のコンソールでの作業」「現場で決めること」は、S12 から指す節をそのまま使う）。
+
+## S12-0. 前提と注意
+
+- **比べる元**：本番に今入っているのは段3-0 より前（`979d486`）。全体の差は `git diff 979d486 -- firestore.rules firestore.indexes.json functions/src firebase.json`。段3-B だけの差は `git diff 4a2c654 -- firestore.rules functions/src`。
+- **段3-B で足したもの（既存の項目の名前と意味は変えていない）**：
+  - `weeklySubmissions/{週}_{児童}` に**承認の欄 `approval`**（日ごとの決めた内容 承認／直して承認／見送り・どの回の申請への承認か・前の承認（出し直しのとき）・状態・決めた時刻・担当者）と、**知らせの記録 `resultNotice`**（Functions だけが書く）。
+  - ルール：**職員は承認の欄だけを、担当者の記録付きで書ける**（`approval` と担当者の項目のほかは変えられない・申請の欄は書けない・どの回への承認かは今の回と同じでなければならない・決めた時刻はサーバーの時刻・担当者は本人）。作る・消すはできない（今までどおり Functions だけ）。
+  - 予定（`scheduleEntries`）：承認した日だけ、アプリが書く。使う日は「利用」（契約していない曜日は「追加」）、使わない日は「お休み」。担当者の欄は「保護者の申請（承認：職員名）」。お迎えの時刻は新しい入れ方 `pickupTimeSource: 'guardian'`（**手で入れた時刻と同じ強さ**。時間割の入力の保存・学校の表の直し・同じ学校学年へのまとめての入力で上書きしない）。
+  - 設定 `lineAutomation.templates` に `weeklyResult`（承認の結果の文面）。
+  - Functions：`weeklyApprovalNotice`（新しい。Callable・秘密情報 `LINE_CHANNEL_ACCESS_TOKEN`）… 承認したとき、見送りか直しがあった児童の保護者へ 1 通にまとめて知らせる（きょうだいは 1 通。所属・設定・すでに送ったかを確かめる。月の通数に数え、上限で止まったら送らず記録だけ）。`weeklyForm`（変える）… 出し直しても承認の欄を消さない。
+- **古いアプリ（段3-B より前）との組み合わせ**：古いアプリは `guardian` の時刻を「手で入れた時刻」と見ないため、**古いアプリで時間割の入力を保存すると、承認で入れた時刻を上書きすることがある**。S12-2 の 7 のあと、**事業所のすべての端末でアプリを開き直してから**承認を始める。
+- **反映するもの**：索引（段3-0）・ルール（1 つの文書）・Functions 7 つ・Hosting 2 か所。
+
+## S12-1. 反映前の確認（作業用ブランチの最終版で）
+
+1. `flutter analyze`（56 件以内）と `flutter test`（全件通過）。
+2. `cd functions && npm ci && npm test`（全件通過）。
+3. ルールテスト：`tool/verify/test_rules.sh`（全件通過）。
+4. 入力ページの中身の決まり：`node --test liff/test/*.test.cjs`（全件通過）。
+5. エミュレータで：`line_base_emulator.cjs`・`line_claim_emulator.cjs`（VERIFY_ENV §1.8）・`day_confirm_emulator.cjs`（§1.9）・`weekly_request_emulator.cjs`（§1.10・§1.11）がすべて OK。
+6. ステップ9 の S9-1 の 5（`line_linkage` の数）を確かめる。
+7. `functions/.env.linkday-proud` に `LIFF_ID` と `LINE_LOGIN_CHANNEL_ID` があるか（無くても先へ進める。その場合、週の依頼は送らず、入力ページは「準備中」）。**値は画面に出さない**（`grep -c '^LIFF_ID=' functions/.env.linkday-proud` のように数だけを見る）。
+
+## S12-2. まとめて反映する順番（上から順に打つ。途中で止まっても古いアプリが壊れない順）
+
+すべて作業用ブランチの最終版の、リポジトリのいちばん上の場所で打つ。`firebase login` 済みで、`firebase use` の既定に頼らず毎回 `--project linkday-proud` を付ける。
+
+**0. 準備（コンソール。初めての 1 回だけ）**
+- LINE Developers：ステップ11 の S11-3 の 1・2（LINE ログインのチャネルと LIFF を作る。**今の Messaging API と同じプロバイダー**）。出てきた 2 つの値を `functions/.env.linkday-proud` に書く。後回しにしてもよい（その場合は 6 で値が無いまま反映され、あとで値を書いて 6 をもう一度打つ）。
+
+**1. 入力ページの場所を作る（初めての 1 回だけ）**
+```bash
+firebase hosting:sites:create linkday-proud-liff --project linkday-proud
+```
+- 名前は世界で 1 つ。使われていたら別の名前にし、2 と S11-3 の 2 のエンドポイントもその名前にする。
+
+**2. 場所と `firebase.json` の target を結びつける（初めての 1 回だけ。`.firebaserc` に書かれる）**
+```bash
+firebase target:apply hosting app linkday-proud --project linkday-proud
+firebase target:apply hosting liff linkday-proud-liff --project linkday-proud
+```
+- `app` の名前は、今のアプリの場所（コンソール → Hosting の一覧。ふつうは `linkday-proud`）。
+
+**3. 索引（段3-0）**
+```bash
+firebase deploy --only firestore:indexes --project linkday-proud
+```
+- コンソール → Firestore → 索引で `lineMessageLog` の索引が「有効」になるまで待つ。
+
+**4. ルール（段3-0・3-C・3-A・3-B をまとめて）**
+```bash
+firebase deploy --only firestore:rules --project linkday-proud
+```
+- **Functions とアプリより先に**（`lineContacts` など、生の LINE の ID のあるものを汎用のルールで読ませないため。新しいアプリの承認・当日の確認を書けるようにするため）。古いアプリへの影響は無い。
+
+**5. （空き）** — 段3-B は索引を足していない。
+
+**6. Functions（この 7 つだけ。ほかの関数は反映しない）**
+```bash
+firebase deploy --only functions:sendVacancyNotice,functions:lineWebhook,functions:lineUnlink,functions:lineTick,functions:weeklyForm,functions:weeklyResend,functions:weeklyApprovalNotice --project linkday-proud
+```
+- 初めての定時の処理（`lineTick`）なので、Cloud Scheduler API を有効にするか聞かれたら有効にする。
+- 秘密情報：`sendVacancyNotice`・`lineTick`・`weeklyResend`・`weeklyApprovalNotice` が `LINE_CHANNEL_ACCESS_TOKEN`、`lineWebhook`・`weeklyForm` が `LINE_CHANNEL_SECRET` を読む。**どちらも本番に既にある。値は作り直さない・入れ直さない・表示しない。** 読めるよう CLI が権限を付ける（聞かれたら「はい」）。確かめは版の一覧だけ：`firebase functions:secrets:get LINE_CHANNEL_ACCESS_TOKEN --project linkday-proud`（`access` は使わない）。
+- `weeklyForm` は保護者のスマートフォンから呼ばれる：Google Cloud コンソール → Cloud Run → `weeklyform` → セキュリティで「未認証の呼び出しを許可」（本人の確かめは関数の中で行う）。`weeklyApprovalNotice` と `weeklyResend` は職員のアプリから（ログインあり）。
+- **Hosting より先に**（新しいアプリは古い `sendVacancyNotice` では送れない。承認の知らせは `weeklyApprovalNotice` を呼ぶ）。
+- `functions/.env.linkday-proud` の値を変えたら、`lineTick`・`weeklyForm`・`weeklyResend` を反映し直す。
+
+**7. 職員のアプリ（Hosting の `app`）**
+```bash
+flutter build web --release
+firebase deploy --only hosting:app --project linkday-proud
+```
+- `LINKDAY_VERIFY` は付けない（通常ビルド）。
+- **事業所のすべての端末でアプリを開き直す（再読み込み）。** そのあとで連携コードを配る（S9-2 の 3・4 の理由）。承認もこのあとから（S12-0 の「古いアプリとの組み合わせ」）。
+
+**8. 保護者の入力ページ（Hosting の `liff`）**
+```bash
+firebase deploy --only hosting:liff --project linkday-proud
+```
+- ビルドは要らない（`liff/public` をそのまま配る）。パソコンのブラウザで `https://linkday-proud-liff.web.app/` を開くと「LINE のトークの画面から開いてください」か「準備中」（正しい）。
+
+**9. コンソールでの確かめ（人）**
+- ステップ9 の S9-3、ステップ10 の S10-3。Functions の一覧に 7 つがあり、ほかの関数の更新日時が変わっていないこと。Cloud Scheduler の `firebase-schedule-lineTick-…` が「10 分ごと・Asia/Tokyo」。
+
+**10. 現場の確認（S10-4・S11-4・S12-4）を終えてから、使うものを入れる**
+- 設定 →「LINE の自動送信を開く」で「自動送信を使う」と、使うもの（「週の依頼を使う」「当日の確認を使う」）を入れて保存する。承認の結果の知らせは「週の依頼を使う」が入っているときだけ送る。
+- 公開後の確認：ステップ9 の S9-4 → ステップ10 の S10-5 → ステップ11 の S11-5 → S12-5 の順。問題が無ければ S11-3 の 3 で LINE ログインのチャネルを公開する。
+
+## S12-3. 途中で止まったときの戻し方（止まった場所ごと）
+
+| 止まった場所 | 状態 | すること |
+|---|---|---|
+| 1・2 のあと | 空の場所と結びつけがあるだけ | そのままでよい。やり直すときは 3 から。 |
+| 3 のあと | 使っていない索引が増えただけ | そのままでよい（害は無い）。 |
+| 4 のあと | 新しいルール・古い Functions・古いアプリ | **そのままでよい。ルールは戻さない**（戻すと `lineContacts`・`pickupConfirmations`・`weeklySubmissions` を汎用のルールで読める・書ける）。古いアプリは今までどおり動く。 |
+| 6 が途中で失敗 | 一部の関数だけ新しい | **同じコマンドをもう一度打つ**（反映は関数ごとに上書き。2 回打っても害は無い）。直らなければ、まだ Hosting は古いので、下の「6 のあとで戻す」。 |
+| 6 のあとで戻す | 新しい Functions・古いアプリ | `979d486` の `functions/` で `sendVacancyNotice`・`lineWebhook` を反映し直し、新しい関数を消す：`firebase functions:delete lineTick lineUnlink weeklyForm weeklyResend weeklyApprovalNotice --region asia-northeast1 --project linkday-proud`。連携コードを配る前なら影響は無い（S9-5）。 |
+| 7 のあとで戻す | 新しいアプリ | **Hosting の `app` を先に戻し**（コンソール → Hosting → `linkday-proud` のリリース履歴から 1 つ前）、そのあと必要なら Functions を戻す（新しいアプリは古い Functions と組み合わせられない）。データは消さなくてよい（古い版は新しい項目を読まない）。**承認で入れた予定はそのまま残る**（ふつうの予定として見える。お迎えの時刻は古いアプリでは「手で入れた時刻」と見ないため、時間割の入力で上書きされることがある）。 |
+| 8 のあと | 入力ページが開ける | 止めるなら、先に「週の依頼を使う」を外し、`weeklyForm` を消す（S11-6）。 |
+| 10 のあと | 送っている | **送るのを止めるだけなら設定で外す**：「週の依頼を使う」（依頼・再送・承認の結果の知らせが止まる）、「当日の確認を使う」、「自動送信を使う」（全部止まる）。 |
+
+- 段3-B だけを戻す（3-0・3-C・3-A は残す）：`weeklyApprovalNotice` を消し（`firebase functions:delete weeklyApprovalNotice --region asia-northeast1 --project linkday-proud`）、`weeklyForm` を `4a2c654` の `functions/` で反映し直し、Hosting の `app` を段3-A の版に戻す。ルールはそのままでよい（承認の欄を書けるだけで、古いアプリは書かない）。
+
+## S12-4. 現場に確かめること（見送り・直しの文面と、承認の決まり）
+
+| 項目 | 既定 | どこで変えるか |
+|---|---|---|
+| 承認の結果の知らせの文面 | 来週の利用予定を施設で確かめました。申請と違うところがありますので、ご確認ください。⏎ご不明な点は施設へお電話ください。 | 設定 → LINE の自動送信 → 文面「承認の結果（見送り・直しがあったとき）」 |
+| 文面の下に付く行（変えられない） | `■ ○○さん` のあとに、日ごとに「12/15（火）: 見送りました（申請: 使う・お迎え 15:30）」「12/16（水）: 「使う・お迎え 16:00」に直しました（申請: 使う・5時間）」（お休みに直した日は「「使わない」に直しました」） | 変えるなら相談 |
+| 知らせを送るとき | すべての日を決め、見送りか直しが 1 日でもあるとき（すべて申請どおりなら送らない） | 変えられない |
+| きょうだい | 同じ保護者には 1 通にまとめる（同じ操作で決めた児童どうし） | 変えられない |
+| まとめて承認から除く日 | 定員を超える日・契約していない曜日・職員が変更済みの日（遅れは除かない。児童ごとの印） | 変えられない（相談） |
+| 「わからない（施設にお任せ）」の日 | 承認しても、お迎えの時刻は入れない（今の予定・前の週の時刻のまま） | 変えられない |
+
+確かめてほしいこと：
+1. 上の文面と、日ごとの行の言い回し（「見送りました」「…に直しました」「申請:」）でよいか。
+2. 見送った日について、保護者にどうしてほしいか（電話をもらう・何もしない）を文面に入れるか。
+3. 「契約していない曜日」を、まとめての承認から除いてよいか（1 件ずつ決める）。
+4. 定員の数え方（その日の「利用」の予定の数。お休みは数えない）でよいか。
+
+## S12-5. 公開後の確認（人が確かめる項目。テスト用の家庭で）
+
+1. S11-5 の 2・3 で入力ページから提出 → ホームに「来週の予定の申請 承認待ち 1名」。押すと承認の画面。
+2. 児童を開く → 日ごとに「申請」「今の予定」「違い」（足す・休む・時刻が変わる）。契約していない曜日を申請していれば「契約していない曜日」。
+3. 1 日を「承認」→ 週間利用計画の画面でその日の予定が変わり、担当者が「保護者の申請（承認：自分の名前）」。お迎えの時刻が申請どおり。
+4. 1 日を「見送る」、残りを「注意の無い日を承認」→ 状態が「一部承認」。テスト用の家庭の LINE に 1 通だけ届き、見送った日の行がある。設定の今月の通数が 1 増える。
+5. 入力ページから出し直す → 状態が「出し直し（承認待ち）」・「前の承認」と見比べられる。予定は前の承認のまま。
+6. 時間割の入力でその日の行を保存 → 承認で入れたお迎えの時刻が変わらない（「手で入れた時刻（保護者の申請の時刻を含む）がある N名は、上書きしませんでした。」）。
+7. 2 台の端末で同じ児童の同じ日を同時に「承認」→ 予定が 1 件だけ。片方が違う内容で決めようとすると「ほかの職員が先に決めました」。
+8. 翌日予約選択・送迎計画（お迎えの時刻で便に分かれる）・当日の確認（予定の時刻）に、承認した予定が出る。
+9. コンソール → Firestore の `weeklySubmissions` に生の LINE の ID が無いこと。
+
+## S12-6. 既知の制限・確かめていないこと
+
+- **2 台が本当に同時に承認したとき**（Firestore の transaction の取り合い）は、テストの保存先（fake_cloud_firestore）では再現できない。確かめたのは、transaction の中で申請と承認の欄を読み直し、同じ内容なら何もしない・違う内容なら断る・出し直されていたら断る、という決まり（テストで順に呼んで確かめた）と、予定の文書の ID が「日_児童」で 1 つに決まること。本物の Firestore は取り合いのとき transaction をやり直すので、後の人は読み直した内容で同じ決まりを通る。S12-5 の 7 で確かめる。
+- 承認の結果の知らせは、検証環境のアプリからは Functions に届かない（画面に「送れませんでした」と出る。承認は済む）。知らせの中身・きょうだいで 1 通・2 度送らない・上限は、Functions のテストとエミュレータの道具で確かめた。
+- きょうだいを 1 通にまとめるのは、同じ操作（1 回の承認・まとめての承認）で決めた児童どうしだけ。別々の時に決めたきょうだいには別々に届く。
+- 「職員が変更済み」は、予定が自動で作った「通常」から状態か時刻を手で変えたもの（追加・お休み・手で入れた／消した時刻）で、前の承認で入れた内容と違うもの。空き枠の応募で入った予定は「追加」なので「職員が変更済み」に入る。
+- 承認の画面を開くと、その週の予定が無ければ定期利用曜日から作る（週間利用計画の画面と同じ）。
+- 古い形の連携の片付け・時間割の写真の読み取り・未決の 1〜6 は、今回作っていない。
