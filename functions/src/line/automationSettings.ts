@@ -55,6 +55,8 @@ export interface LineTemplates {
   dayConfirmNoTime: string;
   cancelConfirm: string;
   policy: string;
+  /** 承認の結果、申請と違うところ（見送り・直し）があったときの知らせ（段3-B） */
+  weeklyResult: string;
 }
 
 export const DEFAULT_TEMPLATES: LineTemplates = {
@@ -67,6 +69,8 @@ export const DEFAULT_TEMPLATES: LineTemplates = {
   dayConfirmNoTime: '本日ご利用予定です。ご利用でよろしいでしょうか。',
   cancelConfirm: '本当によろしいですか。本日のご利用は中止となります。',
   policy: '当日の中止や不在は、保護者さまのご責任となります。',
+  weeklyResult:
+    '来週の利用予定を施設で確かめました。申請と違うところがありますので、ご確認ください。\nご不明な点は施設へお電話ください。',
 };
 
 export const LIMITS = {
@@ -190,6 +194,7 @@ export function sanitizeLineAutomation(raw: unknown): LineAutomationSettings {
       dayConfirmNoTime: template(t.dayConfirmNoTime, d.templates.dayConfirmNoTime),
       cancelConfirm: template(t.cancelConfirm, d.templates.cancelConfirm),
       policy: template(t.policy, d.templates.policy),
+      weeklyResult: template(t.weeklyResult, d.templates.weeklyResult),
     },
     monthlyLimit: intIn(o.monthlyLimit, LIMITS.monthlyLimit, d.monthlyLimit),
   };

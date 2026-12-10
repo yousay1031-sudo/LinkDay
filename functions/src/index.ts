@@ -19,6 +19,9 @@
  *      ID トークンを LINE の側で確かめて本人を決める。保護者の申請を weeklySubmissions に書く。
  *  - weeklyResend (Callable, asia-northeast1)
  *      段3-A: 職員が提出状況の一覧から、未提出の保護者へ手で知らせを送り直す（所属必須・1 人 1 日 1 回）。
+ *  - weeklyApprovalNotice (Callable, asia-northeast1)
+ *      段3-B: 職員が週の申請を承認したあと、見送り・直しのあった児童の保護者へ 1 通にまとめて知らせる
+ *      （所属必須・「週の依頼を使う」のときだけ・同じ承認は 2 度送らない・月の上限で止まっても承認はそのまま）。
  *  - claimStaffMembership / onStaffAccessChanged / onStaffAccountChanged
  *      ステップ2: 職員の個人アカウント（Google）の所属を付ける・外す。
  *      LINE とは別のファイル（./account）。秘密情報は使わない。
@@ -51,6 +54,7 @@ import {
   lineIdTokenVerifier,
   weeklyProvider,
 } from './weeklyRequest';
+import {handleWeeklyApprovalNotice} from './weeklyApproval';
 
 if (getApps().length === 0) {
   initializeApp();
@@ -166,6 +170,18 @@ export const weeklyResend = onCall(
   },
   async (req) =>
     handleWeeklyResend(req, getFirestore(), LINE_CHANNEL_ACCESS_TOKEN.value(), LIFF_ID.value())
+);
+
+/** 段3-B: 承認の結果（見送り・直し）を保護者へ知らせる（Callable。所属必須。承認そのものはアプリが書く） */
+export const weeklyApprovalNotice = onCall(
+  {
+    region: REGION,
+    secrets: [LINE_CHANNEL_ACCESS_TOKEN],
+    cors: true,
+    timeoutSeconds: 120,
+    memory: '256MiB',
+  },
+  async (req) => handleWeeklyApprovalNotice(req, getFirestore(), LINE_CHANNEL_ACCESS_TOKEN.value())
 );
 
 // ステップ2: 個人アカウントの所属（LINE の関数とは別ファイル）

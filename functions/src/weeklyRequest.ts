@@ -95,7 +95,7 @@ export const LIFF_ID_RE = /^[0-9]{6,16}-[0-9A-Za-z]{4,16}$/;
 
 // ── 対象（在籍中の児童・つながっている保護者）──────────────────
 
-interface Child {
+export interface Child {
   customerId: string;
   name: string;
   school: string | null;
@@ -137,7 +137,7 @@ async function activeChildren(db: Firestore, facilityId: string): Promise<Map<st
  * つながっている保護者（ブロック中を除く）。児童ごとの連携の状態から連絡先を引き、
  * 連絡先の文書の児童の一覧で確かめる。
  */
-async function linkedContacts(
+export async function linkedContacts(
   db: Firestore,
   facilityId: string,
   children: Map<string, Child>
@@ -771,6 +771,10 @@ export async function handleWeeklyForm(
           ...hist,
           {at: now, event: prev.status === 'submitted' ? 'resubmitted' : 'submitted', late, by: contactId},
         ].slice(-20),
+        // 段3-B: 職員の承認と、結果の知らせは残す（出し直しで「承認待ち」に戻るのは、
+        // approval.revision が新しい revision より古くなるため。前に入れた予定はそのまま）
+        approval: prev.approval ?? null,
+        resultNotice: prev.resultNotice ?? null,
         createdAt: prev.createdAt ?? now,
         ...sysStamp(now),
       });

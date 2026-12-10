@@ -118,7 +118,8 @@ export type LineLogKind =
   | 'weeklyRequest' // 段3-A: 週の依頼（push）
   | 'weeklyReminder' // 段3-A: 週の依頼の再送（push。定時）
   | 'weeklyResend' // 段3-A: 職員が一覧から手で送り直した（push）
-  | 'weeklySubmit'; // 段3-A: 保護者が入力ページから出した
+  | 'weeklySubmit' // 段3-A: 保護者が入力ページから出した
+  | 'weeklyResult'; // 段3-B: 承認の結果（見送り・直し）の知らせ（push）
 
 export interface LineLogEntry {
   direction: 'out' | 'in' | 'system';
