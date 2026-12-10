@@ -13,6 +13,12 @@
  *  - lineTick (定時。10 分ごと・Asia/Tokyo)
  *      保護者への自動送信。送る時刻は事業所の設定から毎回読む。
  *      段3-C: 当日の確認（dayConfirmProvider）。設定で使わないときは何も送らない。
+ *      段3-A: 週の依頼と再送（weeklyProvider）。設定で使わないとき・LIFF の ID が無いときは送らない。
+ *  - weeklyForm (HTTPS, asia-northeast1)
+ *      段3-A: 保護者の入力ページ（LIFF。Hosting の別の場所から /api/weeklyForm で呼ぶ）。
+ *      ID トークンを LINE の側で確かめて本人を決める。保護者の申請を weeklySubmissions に書く。
+ *  - weeklyResend (Callable, asia-northeast1)
+ *      段3-A: 職員が提出状況の一覧から、未提出の保護者へ手で知らせを送り直す（所属必須・1 人 1 日 1 回）。
  *  - claimStaffMembership / onStaffAccessChanged / onStaffAccountChanged
  *      ステップ2: 職員の個人アカウント（Google）の所属を付ける・外す。
  *      LINE とは別のファイル（./account）。秘密情報は使わない。
@@ -28,8 +34,10 @@ import {setGlobalOptions} from 'firebase-functions/v2';
 import {onSchedule} from 'firebase-functions/v2/scheduler';
 
 import {
+  LIFF_ID,
   LINE_CHANNEL_ACCESS_TOKEN,
   LINE_CHANNEL_SECRET,
+  LINE_LOGIN_CHANNEL_ID,
   REGION,
 } from './config';
 import {handleSendVacancyNotice} from './sendVacancyNotice';
@@ -37,6 +45,12 @@ import {handleLineWebhook} from './lineWebhook';
 import {handleLineUnlink} from './lineUnlink';
 import {runLineTick} from './lineTick';
 import {dayConfirmProvider} from './dayConfirm';
+import {
+  handleWeeklyForm,
+  handleWeeklyResend,
+  lineIdTokenVerifier,
+  weeklyProvider,
+} from './weeklyRequest';
 
 if (getApps().length === 0) {
   initializeApp();
@@ -108,8 +122,50 @@ export const lineTick = onSchedule(
   async () => {
     await runLineTick(getFirestore(), new Date(), [
       dayConfirmProvider(LINE_CHANNEL_ACCESS_TOKEN.value()),
+      weeklyProvider(LINE_CHANNEL_ACCESS_TOKEN.value(), LIFF_ID.value()),
     ]);
   }
+);
+
+/**
+ * 段3-A: 保護者の入力ページ（LIFF）の問い合わせ。本人は ID トークンを LINE の側で確かめて決める
+ * （確かめる部分は本番の LINE のものだけ。切り替えは無い）。連絡先の印にチャネルシークレットを使う。
+ */
+export const weeklyForm = onRequest(
+  {
+    region: REGION,
+    secrets: [LINE_CHANNEL_SECRET],
+    timeoutSeconds: 30,
+    memory: '256MiB',
+  },
+  async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (req.method !== 'POST') {
+      res.status(405).json({ok: false, error: 'method'});
+      return;
+    }
+    const channelId = LINE_LOGIN_CHANNEL_ID.value();
+    const r = await handleWeeklyForm(getFirestore(), req.body, {
+      verify: lineIdTokenVerifier(channelId),
+      channelSecret: LINE_CHANNEL_SECRET.value(),
+      liffId: LIFF_ID.value(),
+      loginConfigured: /^[0-9]{6,16}$/.test(channelId),
+    });
+    res.status(r.status).json(r.body);
+  }
+);
+
+/** 段3-A: 未提出の保護者へ、職員が手で知らせを送り直す（Callable。所属必須・1 人 1 日 1 回） */
+export const weeklyResend = onCall(
+  {
+    region: REGION,
+    secrets: [LINE_CHANNEL_ACCESS_TOKEN],
+    cors: true,
+    timeoutSeconds: 60,
+    memory: '256MiB',
+  },
+  async (req) =>
+    handleWeeklyResend(req, getFirestore(), LINE_CHANNEL_ACCESS_TOKEN.value(), LIFF_ID.value())
 );
 
 // ステップ2: 個人アカウントの所属（LINE の関数とは別ファイル）

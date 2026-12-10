@@ -16,6 +16,10 @@ export interface WeeklyTime {
 export interface LineAutomationSettings {
   /** 自動送信を使うか（既定は使わない。職員が設定で入れる） */
   enabled: boolean;
+  /**
+   * 週の依頼を使うか（段3-A。既定は使わない。enabled と両方 true のときだけ送る）
+   */
+  weeklyEnabled: boolean;
   /** 週の入力の依頼を送る曜日と時刻（既定: 土 19:00） */
   weeklyRequest: WeeklyTime;
   /** 未入力の保護者へもう一度知らせる曜日と時刻（既定: 土 21:00・日 18:00。最大 3 つ） */
@@ -82,6 +86,7 @@ export const DEFAULT_LINE_AUTOMATION: LineAutomationSettings = {
     {weekday: 7, time: '18:00'},
   ],
   weeklyDeadline: {weekday: 7, time: '21:00'},
+  weeklyEnabled: false,
   dayConfirmEnabled: false,
   dayConfirmTime: '11:00',
   dayConfirmResendIntervalMinutes: 60,
@@ -158,6 +163,7 @@ export function sanitizeLineAutomation(raw: unknown): LineAutomationSettings {
     weeklyRequest: weeklyTime(o.weeklyRequest, d.weeklyRequest),
     weeklyReminders: reminders,
     weeklyDeadline: weeklyTime(o.weeklyDeadline, d.weeklyDeadline),
+    weeklyEnabled: o.weeklyEnabled === true,
     dayConfirmEnabled: o.dayConfirmEnabled === true,
     dayConfirmTime: normalizeTime(o.dayConfirmTime) ?? d.dayConfirmTime,
     dayConfirmResendIntervalMinutes: intIn(

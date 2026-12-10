@@ -114,7 +114,11 @@ export type LineLogKind =
   | 'tick' // 定時の処理（送るものがあったか）
   | 'dayConfirm' // 段3-C: 当日の確認（push）
   | 'dayConfirmResend' // 段3-C: 当日の確認の再送（push）
-  | 'dayConfirmAnswer'; // 段3-C: 当日の確認への返事（はい・いいえ・中止）
+  | 'dayConfirmAnswer' // 段3-C: 当日の確認への返事（はい・いいえ・中止）
+  | 'weeklyRequest' // 段3-A: 週の依頼（push）
+  | 'weeklyReminder' // 段3-A: 週の依頼の再送（push。定時）
+  | 'weeklyResend' // 段3-A: 職員が一覧から手で送り直した（push）
+  | 'weeklySubmit'; // 段3-A: 保護者が入力ページから出した
 
 export interface LineLogEntry {
   direction: 'out' | 'in' | 'system';

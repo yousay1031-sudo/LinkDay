@@ -10,7 +10,7 @@
  *
  * secrets の設定コマンドは docs/line_official_account_setup.md 参照。
  */
-import {defineSecret} from 'firebase-functions/params';
+import {defineSecret, defineString} from 'firebase-functions/params';
 
 /** デプロイリージョン（東京） */
 export const REGION = 'asia-northeast1';
@@ -28,6 +28,19 @@ export const LINE_CHANNEL_ACCESS_TOKEN = defineSecret(
  * 設定: firebase functions:secrets:set LINE_CHANNEL_SECRET
  */
 export const LINE_CHANNEL_SECRET = defineSecret('LINE_CHANNEL_SECRET');
+
+/**
+ * 段3-A: 保護者の入力ページ（LIFF）の ID（例 "1234567890-AbcdEfgh"。秘密ではない）。
+ * コードには書かず、反映のときに functions/.env.<プロジェクト> で渡す（無ければ空）。
+ * 空のあいだは週の依頼を送らず、入力ページは「準備中」と出して止まる。
+ */
+export const LIFF_ID = defineString('LIFF_ID', {default: ''});
+
+/**
+ * 段3-A: LINE ログインのチャネルの ID（ID トークンを確かめるときの client_id。秘密ではない）。
+ * コードには書かず、反映のときに functions/.env.<プロジェクト> で渡す（無ければ空）。
+ */
+export const LINE_LOGIN_CHANNEL_ID = defineString('LINE_LOGIN_CHANNEL_ID', {default: ''});
 
 /** Firestore コレクション名 */
 export const COLLECTIONS = {
@@ -117,6 +130,15 @@ export const FACILITY_LINE_COLLECTIONS = {
    * 職員が担当者の記録付きで書く。無ければ最初に連携した保護者
    */
   lineConfirmTargets: 'lineConfirmTargets',
+  /** 段3-A: 週の依頼（文書の名前は週のキー。期日・送った回）。Functions だけが書く。アプリは読むだけ */
+  weeklyRequests: 'weeklyRequests',
+  /**
+   * 段3-A: 週の提出（文書の名前は {週}_{児童}）。保護者の申請（入力ページ）は Functions だけが書く。
+   * アプリは読むだけ（承認の欄は次の段）
+   */
+  weeklySubmissions: 'weeklySubmissions',
+  /** 段3-A: 職員の手での送り直しの印（{日}_{連絡先}。1 人 1 日 1 回）。Functions だけが書く */
+  weeklyResendMarks: 'weeklyResendMarks',
 } as const;
 
 /** 事業所の下の保存先のパス */
