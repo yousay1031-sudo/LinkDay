@@ -120,6 +120,9 @@ class LineAutomationSettings {
   /// 週の入力の期日（既定: 日 21:00）
   final WeeklyTime weeklyDeadline;
 
+  /// 週の依頼を使うか（段3-A。既定は使わない。[enabled] と両方 true のときだけ送る）
+  final bool weeklyEnabled;
+
   /// 当日の確認を使うか（段3-C。既定は使わない。[enabled] と両方 true のときだけ送る）
   final bool dayConfirmEnabled;
 
@@ -148,6 +151,7 @@ class LineAutomationSettings {
     this.weeklyRequest = const WeeklyTime(6, '19:00'),
     this.weeklyReminders = const [WeeklyTime(6, '21:00'), WeeklyTime(7, '18:00')],
     this.weeklyDeadline = const WeeklyTime(7, '21:00'),
+    this.weeklyEnabled = false,
     this.dayConfirmEnabled = false,
     this.dayConfirmTime = '11:00',
     this.dayConfirmResendIntervalMinutes = 60,
@@ -198,6 +202,7 @@ class LineAutomationSettings {
       weeklyRequest: WeeklyTime.read(raw['weeklyRequest'], d.weeklyRequest),
       weeklyReminders: List.unmodifiable(reminders),
       weeklyDeadline: WeeklyTime.read(raw['weeklyDeadline'], d.weeklyDeadline),
+      weeklyEnabled: raw['weeklyEnabled'] == true,
       dayConfirmEnabled: raw['dayConfirmEnabled'] == true,
       dayConfirmTime: normalizeTime(raw['dayConfirmTime']) ?? d.dayConfirmTime,
       dayConfirmResendIntervalMinutes: clampTo(raw['dayConfirmResendIntervalMinutes'],
@@ -218,6 +223,7 @@ class LineAutomationSettings {
         'weeklyRequest': weeklyRequest.toMap(),
         'weeklyReminders': [for (final r in weeklyReminders) r.toMap()],
         'weeklyDeadline': weeklyDeadline.toMap(),
+        'weeklyEnabled': weeklyEnabled,
         'dayConfirmEnabled': dayConfirmEnabled,
         'dayConfirmTime': dayConfirmTime,
         'dayConfirmResendIntervalMinutes': dayConfirmResendIntervalMinutes,
@@ -236,6 +242,7 @@ class LineAutomationSettings {
     WeeklyTime? weeklyRequest,
     List<WeeklyTime>? weeklyReminders,
     WeeklyTime? weeklyDeadline,
+    bool? weeklyEnabled,
     bool? dayConfirmEnabled,
     String? dayConfirmTime,
     int? dayConfirmResendIntervalMinutes,
@@ -250,6 +257,7 @@ class LineAutomationSettings {
         weeklyRequest: weeklyRequest ?? this.weeklyRequest,
         weeklyReminders: weeklyReminders ?? this.weeklyReminders,
         weeklyDeadline: weeklyDeadline ?? this.weeklyDeadline,
+        weeklyEnabled: weeklyEnabled ?? this.weeklyEnabled,
         dayConfirmEnabled: dayConfirmEnabled ?? this.dayConfirmEnabled,
         dayConfirmTime: dayConfirmTime ?? this.dayConfirmTime,
         dayConfirmResendIntervalMinutes:

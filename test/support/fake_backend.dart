@@ -11,6 +11,7 @@ import 'package:linkday_app/services/customer_service.dart';
 import 'package:linkday_app/services/school_service.dart';
 import 'package:linkday_app/services/line_service.dart';
 import 'package:linkday_app/services/pickup_confirm_service.dart';
+import 'package:linkday_app/services/weekly_submission_service.dart';
 import 'package:linkday_app/services/settings_service.dart';
 import 'package:linkday_app/services/staff_account_service.dart';
 import 'package:linkday_app/services/staff_service.dart';
@@ -81,6 +82,7 @@ class FakeBackend {
     await SchoolService.instance.attach();
     await LineService.instance.attach();
     await PickupConfirmService.instance.attach();
+    await WeeklySubmissionService.instance.attach();
     await DayConfirmationService.instance.detach();
     _current = backend;
     return backend;

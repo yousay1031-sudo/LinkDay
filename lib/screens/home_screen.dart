@@ -20,7 +20,9 @@ import 'grade_check_screen.dart';
 import 'line_automation_screen.dart';
 import '../services/line_service.dart';
 import '../services/pickup_confirm_service.dart';
+import '../services/weekly_submission_service.dart';
 import 'pickup_confirm_screen.dart';
+import 'weekly_submission_screen.dart';
 import 'daily_journal_screen.dart';
 import 'next_day_booking_screen.dart';
 import 'customer_management_screen.dart';
@@ -746,6 +748,16 @@ class _HomeScreenState extends State<HomeScreen> {
               builder: (context, _) => _buildPickupConfirm(context, padding),
             ),
 
+            // 段3-A: 週の入力の未提出（最後の再送のあと・期日のあとも未提出のとき。LINE では職員に送らない）
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                WeeklySubmissionService.instance,
+                LineService.instance,
+                CustomerService.instance,
+              ]),
+              builder: (context, _) => _buildWeeklyUnsubmitted(context, padding),
+            ),
+
             // グリッドメニュー
             // 入場スタガーは画面を開いた最初の 1 回だけ（StaggerScope の窓）。
             // 画面幅の変更・バッジ更新などの再ビルドでは再生しない
@@ -812,6 +824,43 @@ class _HomeScreenState extends State<HomeScreen> {
                         : 'LINE の月の通数が上限に近づいています（${u.count}/${u.limit}通）',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
+                ),
+                const Icon(Icons.chevron_right, color: AppColors.error),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 週の入力（段3-A）: 「来週の予定 未提出 N名」。押すと週の提出状況。0 名・出す時期でなければ出さない
+  Widget _buildWeeklyUnsubmitted(BuildContext context, double padding) {
+    final n = WeeklySubmissionService.instance.homeUnsubmittedCount;
+    if (n == 0) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(padding, 0, padding, 4),
+      child: Material(
+        color: AppColors.error.withValues(alpha: 0.06),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: AppColors.error.withValues(alpha: 0.4)),
+        ),
+        child: InkWell(
+          key: const Key('homeWeeklyUnsubmitted'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.push(context,
+              MaterialPageRoute<void>(builder: (_) => const WeeklySubmissionScreen())),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                const Icon(Icons.date_range_outlined, size: 18, color: AppColors.error),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('来週の予定 未提出 $n名',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
                 ),
                 const Icon(Icons.chevron_right, color: AppColors.error),
               ]),

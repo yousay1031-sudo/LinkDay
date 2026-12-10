@@ -11,6 +11,7 @@ import '../services/support_plan_service.dart';
 import '../services/school_service.dart';
 import '../services/line_service.dart';
 import '../services/pickup_confirm_service.dart';
+import '../services/weekly_submission_service.dart';
 import '../services/settings_service.dart';
 import '../services/staff_account_service.dart';
 import '../services/staff_service.dart';
@@ -151,6 +152,7 @@ class DataSession extends ChangeNotifier {
       await SchoolService.instance.attach();
       await LineService.instance.attach();
       await PickupConfirmService.instance.attach();
+      await WeeklySubmissionService.instance.attach();
       if (_uid != uid) return;
       _membership = m;
       _db = d;
@@ -279,6 +281,7 @@ class DataSession extends ChangeNotifier {
     await SupportPlanService.instance.detach();
     await SchoolService.instance.detach();
     await PickupConfirmService.instance.detach();
+    await WeeklySubmissionService.instance.detach();
     await LineService.instance.detach();
     await DayConfirmationService.instance.detach();
     await TransportPlanService.instance.detach();

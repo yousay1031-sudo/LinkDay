@@ -253,13 +253,24 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                       title: const Text('自動送信を使う'),
                       subtitle: const Text(
                           '使うと、下の時刻に Functions が送ります。止めると何も送りません。'
-                          '今送るのは当日の確認だけです（週の入力の依頼は次の段で足します）。',
+                          '送るのは、下で「使う」にした週の依頼と当日の確認だけです。',
                           style: TextStyle(fontSize: 12)),
                       value: _s.enabled,
                       onChanged: (v) => setState(() => _s = _s.copyWith(enabled: v)),
                     ),
                   ]),
                   _card('週の入力', Icons.date_range_outlined, [
+                    SwitchListTile(
+                      key: const Key('lineWeeklyEnabled'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('週の依頼を使う'),
+                      subtitle: const Text(
+                          'つながっている保護者へ、来週の利用予定日と時間割の入力を頼みます（入力ページのボタン付き）。'
+                          'もう一度知らせるのは未入力の保護者だけです。上の「自動送信を使う」も入れたときだけ送ります。',
+                          style: TextStyle(fontSize: 12)),
+                      value: _s.weeklyEnabled,
+                      onChanged: (v) => setState(() => _s = _s.copyWith(weeklyEnabled: v)),
+                    ),
                     _weekly('lineWeeklyRequest', '依頼を送る', _s.weeklyRequest,
                         (v) => setState(() => _s = _s.copyWith(weeklyRequest: v))),
                     for (var i = 0; i < _s.weeklyReminders.length; i++)
