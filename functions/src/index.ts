@@ -11,7 +11,8 @@
  *  - lineUnlink (Callable, asia-northeast1)
  *      段3-0: 職員が児童と保護者の LINE のつながりを外す。所属必須。
  *  - lineTick (定時。10 分ごと・Asia/Tokyo)
- *      段3-0: 保護者への自動送信の骨組み。送る時刻は事業所の設定から毎回読む（段3-0 では送るものは無い）。
+ *      保護者への自動送信。送る時刻は事業所の設定から毎回読む。
+ *      段3-C: 当日の確認（dayConfirmProvider）。設定で使わないときは何も送らない。
  *  - claimStaffMembership / onStaffAccessChanged / onStaffAccountChanged
  *      ステップ2: 職員の個人アカウント（Google）の所属を付ける・外す。
  *      LINE とは別のファイル（./account）。秘密情報は使わない。
@@ -35,6 +36,7 @@ import {handleSendVacancyNotice} from './sendVacancyNotice';
 import {handleLineWebhook} from './lineWebhook';
 import {handleLineUnlink} from './lineUnlink';
 import {runLineTick} from './lineTick';
+import {dayConfirmProvider} from './dayConfirm';
 
 if (getApps().length === 0) {
   initializeApp();
@@ -89,8 +91,9 @@ export const lineUnlink = onCall(
 );
 
 /**
- * 段3-0: 10 分ごとの定時の処理（Cloud Scheduler の仕事は 1 つ。日本時間）。
- * 段3-0 では送るものが無いので、秘密情報は渡さない（送る段で secrets を足す）。
+ * 10 分ごとの定時の処理（Cloud Scheduler の仕事は 1 つ。日本時間）。
+ * 段3-C: 当日の確認を送るため、チャネルアクセストークンを渡す（push に使う。
+ * 連絡先の印は記録済みのものを使うので、チャネルシークレットは渡さない）。
  */
 export const lineTick = onSchedule(
   {
@@ -100,9 +103,12 @@ export const lineTick = onSchedule(
     timeoutSeconds: 300,
     memory: '256MiB',
     retryCount: 0,
+    secrets: [LINE_CHANNEL_ACCESS_TOKEN],
   },
   async () => {
-    await runLineTick(getFirestore(), new Date());
+    await runLineTick(getFirestore(), new Date(), [
+      dayConfirmProvider(LINE_CHANNEL_ACCESS_TOKEN.value()),
+    ]);
   }
 );
 

@@ -107,6 +107,16 @@ export const FACILITY_LINE_COLLECTIONS = {
   lineSendMarks: 'lineSendMarks',
   /** 月の通数（文書の名前は YYYY-MM。日本時間の月）。アプリは読むだけ */
   lineUsage: 'lineUsage',
+  /**
+   * 段3-C: 当日の確認（文書の名前は {YYYY-MM-DD}_{児童}）。Functions が書く。
+   * 職員は「電話で確認した」「電話で中止」の欄だけ書ける（firestore.rules）
+   */
+  pickupConfirmations: 'pickupConfirmations',
+  /**
+   * 段3-C: 保護者が 2 人いる児童の、当日の確認を送る保護者（文書の名前は児童。連絡先の印だけ）。
+   * 職員が担当者の記録付きで書く。無ければ最初に連携した保護者
+   */
+  lineConfirmTargets: 'lineConfirmTargets',
 } as const;
 
 /** 事業所の下の保存先のパス */

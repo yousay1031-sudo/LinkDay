@@ -4,8 +4,8 @@
  *  - Cloud Scheduler の仕事は 1 つだけ（index.ts の onSchedule。Asia/Tokyo）。
  *    送る時刻は事業所の設定（lineAutomation）から毎回読むので、時刻を変えても仕事を作り直さない。
  *  - 本体 [runLineTick] は now を引数で受ける（検証では時刻を進めて呼ぶ）。
- *  - 送るもの（週の依頼・当日の確認）は次の段（3-C・3-A）で [TickJobProvider] として足す。
- *    段3-0 では送るものは無く、「何も送らずに終わる」ところまで。
+ *  - 送るものは [TickJobProvider] として足す。段3-C で当日の確認（dayConfirm.ts の
+ *    dayConfirmProvider。index.ts で渡す）。週の依頼は次の段（3-A）。
  *  - 二重送信の防止: 送る前に「送る回の印」（facilities/{f}/lineSendMarks/{回}）を create で作り、
  *    作れたときだけ送る（[reserveSendMark]）。10 分ごとの処理が重なっても、同じ回は 1 度だけ。
  */
@@ -38,7 +38,7 @@ export function jstParts(now: Date): {dateKey: string; weekday: number; minutes:
 }
 
 /** "HH:mm" → 分 */
-const minutesOf = (hm: string): number => {
+export const minutesOf = (hm: string): number => {
   const [h, m] = hm.split(':').map((s) => parseInt(s, 10));
   return h * 60 + m;
 };
@@ -117,10 +117,13 @@ export async function finishSendMark(
   );
 }
 
-/** 送る仕事 1 件（次の段で足す） */
+/** 送る仕事 1 件 */
 export interface TickJob {
-  /** 送る回の印（例: 2026-W50_weeklyRequest） */
-  markId: string;
+  /**
+   * 送る回の印（例: 2026-W50_weeklyRequest）。null は印を作らずに毎回動かす仕事
+   * （当日の確認の再送のように、記録の状態を transaction で書き換えてから送るもの）
+   */
+  markId: string | null;
   kind: string;
   /** 送る。送った数・止めた数を返す */
   run: () => Promise<{sent: number; stopped: number}>;
@@ -134,7 +137,7 @@ export type TickJobProvider = (
   now: Date
 ) => Promise<TickJob[]>;
 
-/** 段3-0 では送る仕事は無い（3-C で当日の確認、3-A で週の依頼を足す） */
+/** 既定の仕事は無い（当日の確認は index.ts で dayConfirmProvider を渡す。3-A で週の依頼を足す） */
 export const TICK_JOB_PROVIDERS: TickJobProvider[] = [];
 
 export interface TickFacilityResult {
@@ -179,13 +182,18 @@ export async function runLineTick(
         const jobs = await provider(db, facilityId, settings, now);
         r.due += jobs.length;
         for (const job of jobs) {
-          if (!(await reserveSendMark(db, {facilityId, markId: job.markId, kind: job.kind, now}))) {
+          if (
+            job.markId !== null &&
+            !(await reserveSendMark(db, {facilityId, markId: job.markId, kind: job.kind, now}))
+          ) {
             r.skippedByMark++;
             continue;
           }
           try {
             const res = await job.run();
-            await finishSendMark(db, {facilityId, markId: job.markId, now, ...res});
+            if (job.markId !== null) {
+              await finishSendMark(db, {facilityId, markId: job.markId, now, ...res});
+            }
             r.ran++;
           } catch (e) {
             logger.error('[lineTick] job failed', {

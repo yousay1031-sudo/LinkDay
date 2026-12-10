@@ -22,6 +22,8 @@ export interface LineAutomationSettings {
   weeklyReminders: WeeklyTime[];
   /** 週の入力の期日（既定: 日 21:00） */
   weeklyDeadline: WeeklyTime;
+  /** 当日の確認を使うか（段3-C。既定は使わない。enabled と両方 true のときだけ送る） */
+  dayConfirmEnabled: boolean;
   /** 当日の確認を送る時刻（既定 11:00） */
   dayConfirmTime: string;
   /** 当日の確認の再送の間隔（分。既定 60） */
@@ -30,6 +32,11 @@ export interface LineAutomationSettings {
   dayConfirmResendCount: number;
   /** 「はい」「いいえ」を選び直せるのは、お迎えの何分前まで（既定 60） */
   dayConfirmChangeCutoffMinutes: number;
+  /**
+   * お迎えの時刻が無い児童（お迎えなし・時刻が未設定）の締め切りの時刻（段3-C。既定 13:00）。
+   * この時刻までは「はい」「いいえ」を選び直せる
+   */
+  dayConfirmNoTimeCutoff: string;
   /** 文面 */
   templates: LineTemplates;
   /** 月の通数の上限（これを超えそうなら送らずに止める。既定 4,500） */
@@ -40,6 +47,8 @@ export interface LineTemplates {
   weeklyRequest: string;
   weeklyReminder: string;
   dayConfirm: string;
+  /** お迎えの時刻が無い児童（お迎えなし・時刻が未設定）への当日の確認（段3-C） */
+  dayConfirmNoTime: string;
   cancelConfirm: string;
   policy: string;
 }
@@ -51,6 +60,7 @@ export const DEFAULT_TEMPLATES: LineTemplates = {
     '来週の利用予定がまだ入力されていません。\n期日: {deadline}',
   dayConfirm:
     '本日ご利用予定です。{time}にお迎えに上がる予定ですが、よろしいでしょうか。',
+  dayConfirmNoTime: '本日ご利用予定です。ご利用でよろしいでしょうか。',
   cancelConfirm: '本当によろしいですか。本日のご利用は中止となります。',
   policy: '当日の中止や不在は、保護者さまのご責任となります。',
 };
@@ -72,10 +82,12 @@ export const DEFAULT_LINE_AUTOMATION: LineAutomationSettings = {
     {weekday: 7, time: '18:00'},
   ],
   weeklyDeadline: {weekday: 7, time: '21:00'},
+  dayConfirmEnabled: false,
   dayConfirmTime: '11:00',
   dayConfirmResendIntervalMinutes: 60,
   dayConfirmResendCount: 1,
   dayConfirmChangeCutoffMinutes: 60,
+  dayConfirmNoTimeCutoff: '13:00',
   templates: DEFAULT_TEMPLATES,
   monthlyLimit: DEFAULT_MONTHLY_LINE_LIMIT,
 };
@@ -146,6 +158,7 @@ export function sanitizeLineAutomation(raw: unknown): LineAutomationSettings {
     weeklyRequest: weeklyTime(o.weeklyRequest, d.weeklyRequest),
     weeklyReminders: reminders,
     weeklyDeadline: weeklyTime(o.weeklyDeadline, d.weeklyDeadline),
+    dayConfirmEnabled: o.dayConfirmEnabled === true,
     dayConfirmTime: normalizeTime(o.dayConfirmTime) ?? d.dayConfirmTime,
     dayConfirmResendIntervalMinutes: intIn(
       o.dayConfirmResendIntervalMinutes,
@@ -162,10 +175,13 @@ export function sanitizeLineAutomation(raw: unknown): LineAutomationSettings {
       LIMITS.changeCutoff,
       d.dayConfirmChangeCutoffMinutes
     ),
+    dayConfirmNoTimeCutoff:
+      normalizeTime(o.dayConfirmNoTimeCutoff) ?? d.dayConfirmNoTimeCutoff,
     templates: {
       weeklyRequest: template(t.weeklyRequest, d.templates.weeklyRequest),
       weeklyReminder: template(t.weeklyReminder, d.templates.weeklyReminder),
       dayConfirm: template(t.dayConfirm, d.templates.dayConfirm),
+      dayConfirmNoTime: template(t.dayConfirmNoTime, d.templates.dayConfirmNoTime),
       cancelConfirm: template(t.cancelConfirm, d.templates.cancelConfirm),
       policy: template(t.policy, d.templates.policy),
     },

@@ -50,6 +50,16 @@ export interface LineApi {
     lineUserId: string,
     message: unknown
   ): Promise<PushResult>;
+
+  /**
+   * 任意の message オブジェクト（Flex 等）で reply する（段3-C: 当日の確認の「本当によろしいですか」）。
+   * reply は月の通数に数えられない。
+   */
+  replyMessage(
+    accessToken: string,
+    replyToken: string,
+    message: unknown
+  ): Promise<ReplyResult>;
 }
 
 const PUSH_ENDPOINT = 'https://api.line.me/v2/bot/message/push';
@@ -132,6 +142,13 @@ export const realLineApi: LineApi = {
   },
 
   async replyText(accessToken, replyToken, text) {
+    return this.replyMessage(accessToken, replyToken, {
+      type: 'text',
+      text: text.slice(0, LINE_TEXT_MAX_LENGTH),
+    });
+  },
+
+  async replyMessage(accessToken, replyToken, message) {
     try {
       const res = await fetch(REPLY_ENDPOINT, {
         method: 'POST',
@@ -139,10 +156,7 @@ export const realLineApi: LineApi = {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${accessToken}`,
         },
-        body: JSON.stringify({
-          replyToken,
-          messages: [{type: 'text', text: text.slice(0, LINE_TEXT_MAX_LENGTH)}],
-        }),
+        body: JSON.stringify({replyToken, messages: [message]}),
       });
       if (res.ok) return {ok: true, httpStatus: res.status};
       const bodyText = await safeText(res);

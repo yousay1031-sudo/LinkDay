@@ -20,6 +20,7 @@ import {COLLECTIONS} from './config';
 import {lineApi, maskUserId} from './line/client';
 import {verifyLineSignature} from './line/signature';
 import {handleSlotPostback} from './slotPostback';
+import {handleDayConfirmPostback, isDayConfirmData} from './dayConfirm';
 import {hashLineUserId} from './slots';
 import {facilityCol} from './config';
 import {
@@ -177,6 +178,12 @@ export async function processWebhookEvents(
           reply: null,
           linkedCustomerId: null,
         });
+        continue;
+      }
+      // 段3-C: 当日の確認のボタン（a: 'dc'）。空き枠のボタン（a: 'claim' / 'release'）とは別に扱う
+      if (isDayConfirmData(ev.postback?.data)) {
+        const d = await handleDayConfirmPostback(db, accessToken, ev, channelSecret);
+        out.push({type: 'postback', handled: d.handled, reply: d.reply, linkedCustomerId: null});
         continue;
       }
       const r = await handleSlotPostback(db, accessToken, ev, channelSecret);

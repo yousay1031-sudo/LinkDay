@@ -89,9 +89,23 @@ export class FakeLineApi implements LineApi {
     return {ok: true, httpStatus: 200};
   }
 
+  /** 段3-C: Flex 等の reply（文字の検証を簡単にするため replyCalls にも JSON で残す） */
+  replyMessageCalls: Array<{replyToken: string; message: unknown}> = [];
+
+  async replyMessage(
+    _accessToken: string,
+    replyToken: string,
+    message: unknown
+  ): Promise<ReplyResult> {
+    this.replyMessageCalls.push({replyToken, message});
+    this.replyCalls.push({replyToken, text: JSON.stringify(message)});
+    return {ok: true, httpStatus: 200};
+  }
+
   reset(): void {
     this.pushCalls = [];
     this.replyCalls = [];
+    this.replyMessageCalls = [];
     this.pushMessageCalls = [];
     this.failUserIds.clear();
   }

@@ -148,6 +148,86 @@ function stamp(name: string, create: boolean): Record<string, unknown> {
   };
 }
 
+/** 週を作る書き込み（[readWeekFill]） */
+export interface WeekFill {
+  /** 週の目印もマスも無い（アプリと同じく利用曜日から週を作る） */
+  missing: boolean;
+  /** 在籍中の児童と利用曜日（missing のときだけ読む） */
+  customers: Array<{id: string; name: string; days: number[]}>;
+  /**
+   * 週を作る（missing でなければ何もしない）。その日の [skipCustomerId] の児童は書かない
+   * （呼ぶ側が自分の形で書く）
+   */
+  apply: (t: Transaction, skipCustomerId: string) => void;
+}
+
+/**
+ * 週の目印もマスも無い週を、利用曜日から作るための読み取り（transaction の中・書き込みの前）。
+ * 空き枠の確定（readClaimPlan）と、段3-C の当日の中止で使う。
+ */
+export async function readWeekFill(
+  db: Firestore,
+  tx: Transaction,
+  facilityId: string,
+  dateKey: string,
+  weekMissing: boolean
+): Promise<WeekFill> {
+  const weekKey = weekKeyOf(dateKey);
+  const day = dayOf(dateKey);
+  if (!weekMissing || weekKey === null || day === null) {
+    return {missing: false, customers: [], apply: NOOP};
+  }
+  const all = await tx.get(
+    db.collection(fpath(facilityId, 'customers')).where('isActive', '==', true)
+  );
+  const customers = all.docs.map((d) => {
+    const x = d.data() as Record<string, unknown>;
+    return {
+      id: d.id,
+      name: str(x.name) ?? '',
+      days: Array.isArray(x.regularDays)
+        ? (x.regularDays as unknown[]).filter(
+            (n): n is number => typeof n === 'number'
+          )
+        : [],
+    };
+  });
+  const weekDays = Array.from({length: 7}, (_, i) => addDays(mondayOf(day), i));
+  const entriesCol = db.collection(fpath(facilityId, 'scheduleEntries'));
+  const weeksCol = db.collection(fpath(facilityId, 'scheduleWeeks'));
+  return {
+    missing: true,
+    customers,
+    apply: (t, skipCustomerId) => {
+      t.set(weeksCol.doc(weekKey), {
+        weekKey,
+        weekStartDate: keyOf(mondayOf(day)),
+        note: null,
+        ...stamp(AUTO_STAFF_NAME, true),
+      });
+      for (const d of weekDays) {
+        const dk = keyOf(d);
+        for (const x of customers) {
+          if (!x.days.includes(weekdayOf(d))) continue;
+          if (dk === dateKey && x.id === skipCustomerId) continue;
+          t.set(entriesCol.doc(entryId(dk, x.id)), {
+            date: dk,
+            weekKey,
+            customerId: x.id,
+            customerName: x.name,
+            status: 'planned',
+            plannedStartTime: null,
+            plannedEndTime: null,
+            transportLocationIndex: null,
+            note: null,
+            ...stamp(AUTO_STAFF_NAME, true),
+          });
+        }
+      }
+    },
+  };
+}
+
 /** 確定の書き込み（読み取りを済ませた後に [apply] で書く） */
 export interface ClaimPlan {
   outcome: ScheduleOutcome;
@@ -211,28 +291,7 @@ export async function readClaimPlan(
 
   // 週の目印もマスも無い週: アプリと同じく利用曜日から週を作る
   const weekMissing = !marker.exists && weekSnap.docs.length === 0;
-  // 週を作るときの各日の利用者（その日の対象の児童は「追加」で書くので除く）
-  const weekDays = weekMissing
-    ? Array.from({length: 7}, (_, i) => addDays(mondayOf(day), i))
-    : [];
-  let allCustomers: Array<{id: string; name: string; days: number[]}> = [];
-  if (weekMissing) {
-    const all = await tx.get(
-      db.collection(fpath(fid, 'customers')).where('isActive', '==', true)
-    );
-    allCustomers = all.docs.map((d) => {
-      const x = d.data() as Record<string, unknown>;
-      return {
-        id: d.id,
-        name: str(x.name) ?? '',
-        days: Array.isArray(x.regularDays)
-          ? (x.regularDays as unknown[]).filter(
-              (n): n is number => typeof n === 'number'
-            )
-          : [],
-      };
-    });
-  }
+  const fill = await readWeekFill(db, tx, fid, p.dateKey, weekMissing);
 
   const curStatus = cur === null ? null : str(cur.status) ?? 'planned';
   // 出席の予定がすでにある（お休み以外）も、予定に入っているものとして扱う
@@ -279,33 +338,8 @@ export async function readClaimPlan(
   return {
     outcome,
     apply: (t) => {
-      if (weekMissing) {
-        t.set(weeksCol.doc(weekKey), {
-          weekKey,
-          weekStartDate: keyOf(mondayOf(day)),
-          note: null,
-          ...stamp(AUTO_STAFF_NAME, true),
-        });
-        for (const d of weekDays) {
-          const dk = keyOf(d);
-          for (const x of allCustomers) {
-            if (!x.days.includes(weekdayOf(d))) continue;
-            if (dk === p.dateKey && x.id === p.customerId) continue;
-            t.set(entriesCol.doc(entryId(dk, x.id)), {
-              date: dk,
-              weekKey,
-              customerId: x.id,
-              customerName: x.name,
-              status: 'planned',
-              plannedStartTime: null,
-              plannedEndTime: null,
-              transportLocationIndex: null,
-              note: null,
-              ...stamp(AUTO_STAFF_NAME, true),
-            });
-          }
-        }
-      }
+      // 週を作るときの各日の利用者（その日の対象の児童は「追加」で書くので除く）
+      fill.apply(t, p.customerId);
       t.set(
         entriesCol.doc(id),
         {

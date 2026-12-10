@@ -111,7 +111,10 @@ export type LineLogKind =
   | 'unlink' // 連携を外した
   | 'follow'
   | 'unfollow'
-  | 'tick'; // 定時の処理（送るものがあったか）
+  | 'tick' // 定時の処理（送るものがあったか）
+  | 'dayConfirm' // 段3-C: 当日の確認（push）
+  | 'dayConfirmResend' // 段3-C: 当日の確認の再送（push）
+  | 'dayConfirmAnswer'; // 段3-C: 当日の確認への返事（はい・いいえ・中止）
 
 export interface LineLogEntry {
   direction: 'out' | 'in' | 'system';
