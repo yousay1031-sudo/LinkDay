@@ -877,3 +877,160 @@
 - 締め切りの後の「はい」は受け付ける（来る方向なので）。「いいえ」「中止する」と取り消しは受け付けない。
 - 中止になっても送迎計画は自動では組み直さない。空き枠のお知らせも自動では送らない（一覧から今ある画面を開く）。
 - お迎えの時刻は、その日の予定に入れた時刻 → 前の週の同じ曜日（5 週まで）。お迎えなしの判断は予定の「お迎えなし」か、お迎え先を選んでいない予定で顧客の「いつもお迎えなし」。
+
+# 本番への反映手順（ステップ11：週の依頼・保護者の入力ページ・提出状況。段3-A）
+
+作成 2026-12-10。**作成時点では何も本番に反映していない**（deploy・LINE や Firebase のコンソールでの設定・main への反映は未実施）。実施は承認を得たうえで、人が行う。
+**段3-0（ステップ9）と段3-C（ステップ10）も未反映のため、3 つをまとめて反映する順番をここに書く**（S11-2）。ステップ9・10 の「公開後の確認」と「戻し方」は、それぞれの節をそのまま使う。
+反映しても、設定の「週の依頼を使う」を入れるまで保護者には何も送らない（既定は「使わない」）。入力ページ（LIFF）の ID が入るまでは、「使う」にしても送らない。
+
+## S11-0. 前提と注意
+
+- **反映するのは、ルール・Functions（2 つ足す・1 つ変える）・Hosting（場所を 2 つに分ける）。索引は無し。** 比べる元は `9b03b1b`（`git diff 9b03b1b -- firestore.rules firestore.indexes.json functions/src firebase.json`）。
+- **足したもの（既存の項目の名前と意味は変えていない）**：
+  - `facilities/{事業所}/weeklyRequests/{週}` … 週の依頼を送った記録（送った時刻・通数・再送の回・最後の再送の時刻 `finalReminderAt`）。職員は読める・書けない。
+  - `facilities/{事業所}/weeklySubmissions/{週}_{児童}` … 保護者の「申請」（未提出／提出済み／LINE 未連携・提出日時・遅れ・日ごとの使う／使わないと時間割・何回目・知らせの回数・履歴）。**生の LINE の ID は持たない**（出した保護者は連絡先の印）。**職員は読むだけ**（承認の欄は次の段で足す）。**予定（`scheduleEntries`）にはまだ書かない。**
+  - `facilities/{事業所}/weeklyResendMarks/{日}_{連絡先の印}` … 手での送り直しの印（1 人 1 日 1 回）。誰も読めない・書けない（Functions だけ）。
+  - 設定 `lineAutomation` に `weeklyEnabled`（既定 false）を足した（曜日と時刻・再送・期日・文面の欄は段3-0 から有る）。
+- **Functions**：
+  - `lineTick`（変える）… 10 分ごとの処理で、週の依頼（既定 土 19:00）と再送（既定 土 21:00・日 18:00。未提出の保護者だけ）を送る。秘密情報は段3-C と同じ `LINE_CHANNEL_ACCESS_TOKEN`。**設定の値 `LIFF_ID` を読む**（無ければ送らない）。
+  - `weeklyForm`（新しい。HTTP・秘密情報 `LINE_CHANNEL_SECRET`）… 入力ページからの読み込みと送信。ページから送られた ID トークンを **LINE の側（`https://api.line.me/oauth2/v2.1/verify`）で確かめて**本人の LINE の ID を得る。ページの中の値は信用しない。つながっている児童だけを返す・受け付ける。**設定の値 `LINE_LOGIN_CHANNEL_ID` を読む**（無ければ「入力ページは準備中です」と返す）。
+  - `weeklyResend`（新しい。Callable・秘密情報 `LINE_CHANNEL_ACCESS_TOKEN`）… 職員が一覧から未提出の保護者へ送り直す（所属・設定・1 人 1 日 1 回を確かめる）。
+- **Hosting を 2 つの場所に分ける**（`firebase.json` の `hosting` を配列にした）：
+  - `app` … 職員のアプリ（今までの既定の場所 `linkday-proud.web.app`。中身・設定は今までと同じ）。
+  - `liff` … 保護者の入力ページ（`liff/public`。新しい場所。`/api/weeklyForm` を Functions の `weeklyForm`（東京）へ回す）。
+  - **これからは `firebase deploy --only hosting` と書かない**（2 つとも反映される）。必ず `hosting:app` か `hosting:liff` を付ける。
+- **アプリ**：週の提出状況の一覧（設定とホームの帯から開く。期日を過ぎた未提出が上で赤・遅れ・知らせの回数・提出された中身・手での送り直し）、ホームの「来週の予定 未提出 N名」（使う設定で、最後の再送のあと、または期日のあとも未提出のとき）、LINE の自動送信の設定に「週の依頼を使う」。
+- **設定の値（秘密ではない。ただしコードには書かない）**：`LIFF_ID`（例の形 `1234567890-AbcdEfgh`）と `LINE_LOGIN_CHANNEL_ID`（数字）。`functions/.env.linkday-proud` に書く（`.gitignore` の `.env.*` でリポジトリには入らない）。無いまま反映しても、保護者には何も送らず、入力ページは「準備中」と出して止まる。
+
+## S11-1. 反映前の確認（作業用ブランチの最終版で）
+
+1. `flutter analyze`（56 件以内）と `flutter test`（全件通過）。
+2. `cd functions && npm ci && npm test`（全件通過）。
+3. ルールテスト：`tool/verify/test_rules.sh`（全件通過）。
+4. 入力ページの中身の決まり：`node --test liff/test/*.test.cjs`（全件通過）。
+5. エミュレータで：`line_base_emulator.cjs`・`line_claim_emulator.cjs`（§1.8）・`day_confirm_emulator.cjs`（§1.9）・`weekly_request_emulator.cjs`（§1.10）がすべて OK。**設定が「使わない」なら何も送らないこと**を含む。
+6. ステップ9 の S9-1 の 5（`line_linkage` の数）を確かめる。
+
+## S11-2. まとめて反映する順番（段3-0 → 3-C → 3-A を一度に。途中で止まっても古いアプリが壊れない順）
+
+> 1〜3 は LINE と Firebase のコンソールの準備（S11-3）。値を入れずに先へ進んでもよい（その場合、週の依頼は送らず、入力ページは「準備中」）。
+
+1. **入力ページの場所を作る**（初めての 1 回だけ。場所の名前は世界で 1 つ・30 文字まで。例 `linkday-proud-liff`）：
+   ```bash
+   firebase hosting:sites:create linkday-proud-liff --project linkday-proud
+   ```
+   → `https://linkday-proud-liff.web.app` ができる（まだ空）。
+2. **場所の名前と、`firebase.json` の `target` を結びつける**（`.firebaserc` に書かれる。秘密は入らないので、リポジトリに入れてよい）：
+   ```bash
+   firebase target:apply hosting app linkday-proud --project linkday-proud
+   firebase target:apply hosting liff linkday-proud-liff --project linkday-proud
+   ```
+   - `app` に結びつける名前は、今のアプリの場所の名前（コンソール → Hosting の一覧で確かめる。ふつうはプロジェクトの ID と同じ `linkday-proud`）。
+3. **LINE Developers で LINE ログインのチャネルと LIFF を作る**（S11-3）。出てきた 2 つの値を `functions/.env.linkday-proud` に書く：
+   ```
+   LIFF_ID=（LIFF の ID）
+   LINE_LOGIN_CHANNEL_ID=（LINE ログインのチャネルの ID）
+   ```
+4. **索引**（段3-0）：`firebase deploy --only firestore:indexes --project linkday-proud`。`lineMessageLog` の索引が「有効」になるまで待つ。
+5. **ルール**（段3-0・3-C・3-A をまとめて。ルールの文書は 1 つ）：`firebase deploy --only firestore:rules --project linkday-proud`。
+   - **Functions より先に**（S9-2 の 2・S10-2 の 1 と同じ理由。`lineContacts` などを汎用のルールで読ませないため）。古いアプリへの影響は無い。
+6. **Functions（この 6 つだけ）**：
+   ```bash
+   firebase deploy --only functions:sendVacancyNotice,functions:lineWebhook,functions:lineUnlink,functions:lineTick,functions:weeklyForm,functions:weeklyResend --project linkday-proud
+   ```
+   - 初めての定時の処理（`lineTick`）なので、Cloud Scheduler API を有効にするか聞かれたら有効にする（S9-2 の 3）。
+   - `lineTick`・`weeklyResend` が秘密情報 `LINE_CHANNEL_ACCESS_TOKEN` を、`weeklyForm` が `LINE_CHANNEL_SECRET` を読めるよう、CLI が権限を付ける（聞かれたら「はい」）。秘密情報の値は作り直さない・入れ直さない（S10-2 の 2）。
+   - `functions/.env.linkday-proud` の 2 つの値はこのときに読まれる。**値を変えたら Functions を反映し直す**（`lineTick`・`weeklyForm`・`weeklyResend`）。
+   - `weeklyForm` は保護者のスマートフォンから（ログインなしで）呼ばれる。Google Cloud コンソール → Cloud Run → `weeklyform` → セキュリティで「未認証の呼び出しを許可」になっていること（本人の確かめは関数の中で ID トークンで行う）。
+   - **Hosting より先に**（S9-2 の 3。新しいアプリは古い `sendVacancyNotice` では送れない。入力ページは `weeklyForm` を呼ぶ）。
+7. **職員のアプリ（Hosting の `app`）**：通常ビルド（`flutter build web --release`。`LINKDAY_VERIFY` は付けない）を
+   ```bash
+   firebase deploy --only hosting:app --project linkday-proud
+   ```
+   事業所のすべての端末でアプリを開き直す。そのあとで連携コードを配る（S9-2 の 4）。
+8. **保護者の入力ページ（Hosting の `liff`）**：ビルドは要らない（`liff/public` をそのまま配る）。
+   ```bash
+   firebase deploy --only hosting:liff --project linkday-proud
+   ```
+   - 確かめ：`https://linkday-proud-liff.web.app/` をパソコンのブラウザで開くと「LINE のトークの画面から開いてください」か「準備中」（LINE の外では本人を確かめられないため。これで正しい）。
+9. **現場の確認（S10-4 と S11-4）を終えてから**、設定 →「LINE の自動送信を開く」で「自動送信を使う」と、使うもの（「週の依頼を使う」「当日の確認を使う」）を入れて保存する。週の依頼は、入れたあとの次の送る時刻（既定 土 19:00）から送る。
+
+## S11-3. LINE Developers での作業（人が行う。画面の名前と押す場所）
+
+出どころ（2026-12-10 に確かめた公式の資料）：
+LINE ログインのチャネルを作る https://developers.line.biz/ja/docs/line-login/getting-started/ ・
+LIFF を始める https://developers.line.biz/ja/docs/liff/getting-started/ ・
+LIFF アプリを足す https://developers.line.biz/ja/docs/liff/registering-liff-apps/ ・
+ID トークンを確かめる https://developers.line.biz/ja/reference/line-login/#verify-id-token ・
+ID トークンをサーバーに送る https://developers.line.biz/ja/docs/liff/using-user-profile/ ・
+ユーザー ID はプロバイダーごとに同じ https://developers.line.biz/ja/docs/messaging-api/getting-user-ids/
+
+1. **LINE ログインのチャネルを作る**
+   1. [LINE Developers コンソール](https://developers.line.biz/console/) にログインし、**今の Messaging API のチャネルがあるプロバイダー**を選ぶ。
+      - **必ず同じプロバイダー**にする。LINE の ID（ユーザー ID）はプロバイダーごとに違うため、別のプロバイダーに作ると、入力ページで得た ID と、公式アカウントでつないだ保護者の ID が合わず、全員「この LINE はまだ施設とつながっていません」になる。チャネルはあとから別のプロバイダーへ移せない。
+   2. ［チャネル設定］（または［新規チャネル作成］）→［LINEログイン］を押す。
+   3. 入れる項目：チャネルの種類（LINEログイン）・プロバイダー（上で選んだもの）・サービスを提供する地域（日本）・会社・事業者の所在国・地域・チャネル名（「LINE」を含めない。例「LinkDay 週の入力」）・チャネル説明・**アプリタイプは［ウェブアプリ］**・メールアドレス・LINE開発者契約に同意 →［作成］。
+   4. できたチャネルの［チャネル基本設定］タブの「**チャネルID**」（数字）を控える → `LINE_LOGIN_CHANNEL_ID`。
+      - **チャネルシークレットは使わない**（入力ページの確かめには要らない。控えない・どこにも書かない）。
+2. **LIFF アプリを足す**
+   1. 同じ LINE ログインのチャネルの［LIFF］タブ →［追加］。
+   2. 入れる項目：
+      - LIFFアプリ名：例「来週の利用予定の入力」
+      - サイズ：**Full**
+      - エンドポイントURL：`https://linkday-proud-liff.web.app/`（S11-2 の 1 で作った場所。https で、`#` を含めない）
+      - Scope：**`openid` に印を付ける**（ID トークンを得るため。`profile`・`chat_message.write` は付けない）
+      - 友だち追加オプション：Off（公式アカウントとは既につながっている保護者だけが使う）
+   3. ［追加］→ 一覧に出る「**LIFF ID**」（`数字-英数字` の形）を控える → `LIFF_ID`。保護者に送るボタンの URL は `https://liff.line.me/{LIFF ID}?f={事業所}` になる（Functions が作る）。
+3. **チャネルを公開する**
+   - 作ったばかりの LINE ログインのチャネルは「開発中」で、**チャネルの管理者とテスターしか使えない**。S11-5 の確認（職員の LINE）を終えてから、チャネルの画面の上の［開発中］を押して「公開済み」にする。**公開済みは開発中に戻せない。**
+   - 公式の「LIFF を始める」には、新しく作る LIFF アプリは LINE ミニアプリとして作ることを勧める案内がある。今回は決めたとおり LINE ログインのチャネルの LIFF にした（今の資料で作れることは確かめた）。ミニアプリへ移すかは、続けて使う中で相談する。
+4. **Messaging API のチャネルは変えない**（Webhook の URL・チャネルシークレット・アクセストークンはそのまま。S9-3 の 2）。
+
+## S11-4. 現場で決めること（反映前に確かめる。既定の値と文面）
+
+| 項目 | 既定 | どこで変えるか |
+|---|---|---|
+| 週の依頼を使う | 使わない | 設定 → LINE の自動送信 →「週の入力」 |
+| 依頼を送る曜日と時刻 | 土曜 19:00 | 同上 |
+| もう一度知らせる（未入力の人だけ） | 土曜 21:00・日曜 18:00（3 回まで） | 同上 |
+| 期日（過ぎても受け付けて「遅れ」） | 日曜 21:00 | 同上 |
+| 入力を締め切る時 | 対象の週の月曜 0:00（固定。過ぎたら「施設へお電話ください」） | 変えられない（相談） |
+| 依頼の文面 | 来週の利用予定日と、その日の時間割を入力してください。⏎期日: {deadline} | 同上 → 文面 |
+| 再送の文面 | 来週の利用予定がまだ入力されていません。⏎期日: {deadline} | 同上 → 文面 |
+| 手での送り直し | 保護者 1 人につき 1 日 1 回（再送の文面に【再送】） | 変えられない |
+
+- `{deadline}` は「12/13（日）21:00」の形になる。メッセージの見出しは「来週の利用予定の入力」、本文の前に週（例「12/14（月）〜12/19（土）」）と児童の名前（きょうだいは「・」でつなぐ）、下に「入力ページを開く」のボタン。
+- 入力ページの決まった文（変えるなら相談）：「日ごとに「使う」「使わない」を選び、使う日は時間割（または、お迎えの時刻）を選んでください。」・「全員を先週と同じにする」・送ったあと「受け付けました。施設で確かめてから予定に入ります。」（期日の後は「…「遅れ」として施設に届きます。」）・「期日までは、何度でも直せます。」
+- 時間割の選び方は、学校の表（設定 → 学校）の型の名前と下校の時刻。学校の表に無い児童は「お迎えの時刻を入れる」「わからない（施設にお任せ）」だけになる。
+
+## S11-5. 公開後の確認（人が確かめる項目。チャネルが「開発中」のうちに職員の LINE で）
+
+1. 職員の LINE を、LINE ログインのチャネルのテスター（または管理者）にしておく。テスト用の家庭（段3-0 でつないだ職員の LINE）の児童で確かめる。
+2. 依頼の時刻を数分後にして「自動送信を使う」「週の依頼を使う」で保存 → 10 分ごとの処理で 1 通。ボタン「入力ページを開く」→ LINE の中でページが開き、**自分の児童だけ**が出る。
+3. 「先週と同じ」→ 日を直す →「見直す」→「この内容で送る」→「受け付けました」。アプリの週の提出状況で「提出済み（承認待ち）」・提出日時。「中身を見る」で日ごとの内容。予定の画面は変わらない（承認は次の段）。
+4. もう一度ボタンから開き、直して送る →「2回目」。
+5. 再送の時刻のあと：提出済みの家庭には再送が来ない。
+6. 一覧から未提出の児童へ「知らせを送り直す」→ 届く。同じ日にもう一度 →「今日はもう送り直しています」。
+7. ブラウザ（LINE の外）で入力ページを開く → 本人を確かめられない文が出て止まる。
+8. コンソール → Firestore の `weeklySubmissions`・`weeklyRequests` に生の LINE の ID が無いこと。今月の通数が push の分だけ増えていること。
+9. 問題が無ければ S11-3 の 3 でチャネルを公開する。
+
+## S11-6. 戻し方
+
+- **送るのを止めるだけなら**：設定の「週の依頼を使う」を外して保存する（次の 10 分ごとの処理から送らない。入力ページはそのまま使える）。
+- **入力ページを止める**：下の Functions の `weeklyForm` を消す（ページは開いても「通信できませんでした」などで止まり、何も読めない・書けない）。Hosting の場所そのものを止める操作は今回確かめていない。**先に「週の依頼を使う」を外す。**
+- **Functions**：`weeklyForm`・`weeklyResend` を消す：`firebase functions:delete weeklyForm weeklyResend --region asia-northeast1 --project linkday-proud`。`lineTick` は `9b03b1b` の `functions/` で反映し直す（ステップ10 の版に戻る）。
+- **ルール**：戻さない方がよい（戻すと `weeklySubmissions` を汎用のルールで職員が書ける）。
+- **アプリ**：Hosting の `app` のリリース履歴から 1 つ前に戻す。データは消さなくてよい（古い版は新しいコレクションと `weeklyEnabled` を読まない）。
+- `.firebaserc` の対応付けと `firebase.json` の配列は、戻さなくても害は無い（今までの場所の中身は同じ）。
+
+## S11-7. 既知の制限・確かめていないこと
+
+- **Hosting から東京（asia-northeast1）の関数へ回す設定が使えるか**は、今回読んだ Firebase の資料（multisites・full-config の rewrites・targets）には地域の一覧が書かれていなかった。確かめていない。**S11-2 の 8 のあと、S11-5 の 2 で入力ページが読み込めること**で確かめる。読み込めないときは、入力ページの `API`（`liff/public/app.js` の `/api/weeklyForm`）を関数の URL に変え、関数の側で入力ページの場所からの呼び出しを許す（CORS）形に直す（相談）。
+- `weeklyForm` の「未認証の呼び出しを許可」が、組織のポリシーで止められていないかは確かめていない（S11-2 の 6）。
+- 本物の LINE の中でのページ（LIFF の SDK・ID トークン・LINE 側の確かめ）は検証環境では通していない（偽物を差し込んだ検証用の入口と、偽の `fetch` を使ったテストだけ）。S11-5 で初めて通る。
+- 週の依頼は**新しい形のつながり（`lineContacts`）だけ**に送る。古い形の連携だけの児童は「LINE 未連携」。
+- 入力は「申請」のまま。予定とお迎えの時刻への書き込み、見送り・直しの知らせは次の段（3-B）。
+- 保護者が 2 人のときは両方に送り、後に出した方を使う（前の内容は履歴に 20 件まで残る）。
+- 入力は対象の週の月曜 0:00 で締め切る（そのあとは「施設へお電話ください」）。期日はその前の目安で、過ぎても受け付けて「遅れ」と記録する。
