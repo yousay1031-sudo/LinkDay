@@ -19,7 +19,9 @@
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
-  "hosting": {
+  "hosting": [{
+    "//": "段3-A: Hosting を 2 つの場所に分けた。app = 職員のアプリ（今までの既定の場所）、liff = 保護者の週の入力ページ。反映は firebase deploy --only hosting:app / hosting:liff（.firebaserc の対応付けは docs/RELEASE_FIRESTORE_MIGRATION.md のステップ11）",
+    "target": "app",
     "public": "build/web",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "rewrites": [
@@ -101,7 +103,28 @@
         ]
       }
     ]
-  },
+  }, {
+    "//": "段3-A: 保護者の週の入力ページ（LIFF）。/api/weeklyForm は Functions の weeklyForm（東京）へ。中身が変わったらすぐ届くよう毎回確かめさせる",
+    "target": "liff",
+    "public": "liff/public",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "/api/weeklyForm",
+        "function": {"functionId": "weeklyForm", "region": "asia-northeast1"}
+      }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {"key": "Cache-Control", "value": "no-cache, must-revalidate"},
+          {"key": "X-Content-Type-Options", "value": "nosniff"},
+          {"key": "Referrer-Policy", "value": "no-referrer"}
+        ]
+      }
+    ]
+  }],
   "emulators": {
     "functions": {"port": 5001},
     "firestore": {"port": 8080},

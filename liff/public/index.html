@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>来週の利用予定の入力</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- LINE の LIFF の SDK（本番の入口。検証用の入口は tool/verify/liff_verify_server.cjs が差し替える） -->
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" charset="utf-8"></script>
+  <script src="form_logic.js"></script>
+  <script src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>来週の利用予定の入力</h1>
+  </header>
+  <main>
+    <div id="loading" class="view"><p>読み込んでいます…</p></div>
+
+    <div id="fatal" class="view" hidden>
+      <p id="fatalText" class="error"></p>
+    </div>
+
+    <div id="form" class="view" hidden>
+      <p><strong id="weekRange"></strong></p>
+      <p id="deadline"></p>
+      <p id="late" class="warn" hidden>期日を過ぎています。受け付けますが「遅れ」として施設に届きます。</p>
+      <p class="hint">日ごとに「使う」「使わない」を選び、使う日は時間割（または、お迎えの時刻）を選んでください。</p>
+      <button id="allLastWeek" type="button" class="secondary">全員を先週と同じにする</button>
+      <div id="children"></div>
+      <p id="formErrors" class="error" role="alert"></p>
+      <button id="toReview" type="button" class="primary">見直す</button>
+    </div>
+
+    <div id="review" class="view" hidden>
+      <p>この内容で送ります。よろしければ「この内容で送る」を押してください。</p>
+      <div id="reviewList"></div>
+      <p id="reviewErrors" class="error" role="alert"></p>
+      <button id="send" type="button" class="primary">この内容で送る</button>
+      <button id="back" type="button" class="secondary">直す</button>
+    </div>
+
+    <div id="done" class="view" hidden>
+      <p id="doneText"></p>
+      <p class="hint">期日までは、何度でも直せます。</p>
+      <button id="again" type="button" class="secondary">もう一度直す</button>
+      <button id="close" type="button" class="secondary">閉じる</button>
+    </div>
+  </main>
+</body>
+</html>
