@@ -4,6 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/customer.dart';
 import '../models/pickup_choice.dart';
 import '../services/pickup_plan.dart';
+import '../services/pickup_confirm_service.dart';
+import 'pickup_confirm_screen.dart';
 import 'timetable_input_screen.dart';
 import '../widgets/pickup_time_dialog.dart';
 import '../widgets/pickup_choice_dialog.dart';
@@ -929,6 +931,12 @@ class _TransportScreenState extends State<TransportScreen>
       body: Column(
         children: [
           _buildDateNav(),
+          // 段3-C: 今日、当日の確認で中止になった児童（組み直しは職員が行う。自動では外さない）
+          if (!_initialLoading)
+            ListenableBuilder(
+              listenable: PickupConfirmService.instance,
+              builder: (context, _) => _buildDayCancelBanner(),
+            ),
           if (!_initialLoading) _buildShortageBanner(),
           if (!_initialLoading) _buildNotRidingBanner(),
           if (!_initialLoading) _buildLongWaitBanner(),
@@ -2084,6 +2092,47 @@ class _TransportScreenState extends State<TransportScreen>
   }
 
   /// どの便にも乗れていない児童（画面の上。「車が足りません」と同じ扱い）
+  /// 当日の中止（段3-C）。今日を開いているときだけ出す
+  Widget _buildDayCancelBanner() {
+    final svc = PickupConfirmService.instance;
+    final d = _selectedDate;
+    final t = svc.today;
+    if (d.year != t.year || d.month != t.month || d.day != t.day) return const SizedBox.shrink();
+    final list = svc.cancelledToday;
+    if (list.isEmpty) return const SizedBox.shrink();
+    return Material(
+      key: const Key('transportDayCancel'),
+      color: const Color(0xFFB71C1C),
+      child: InkWell(
+        onTap: () => Navigator.of(context)
+            .push(MaterialPageRoute<void>(builder: (_) => const PickupConfirmScreen())),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.event_busy, color: Colors.white, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '当日の中止 ${list.length}名（${list.map((c) => c.customerName).join('、')}）。'
+                    'ルートからは自動で外していません。組み直してください',
+                    key: const Key('transportDayCancelText'),
+                    style: const TextStyle(
+                        color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const Icon(Icons.chevron_right, color: Colors.white),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildNotRidingBanner() {
     final list = _notRiding();
     if (list.isEmpty) return const SizedBox.shrink();

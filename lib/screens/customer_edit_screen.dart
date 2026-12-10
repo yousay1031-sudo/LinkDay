@@ -10,6 +10,7 @@ import '../models/pickup_choice.dart';
 import '../models/line_automation_settings.dart';
 import '../services/customer_service.dart';
 import '../services/line_service.dart';
+import '../services/pickup_confirm_service.dart';
 import '../services/maps_js_service.dart';
 import '../services/monthly_usage_service.dart';
 import '../services/settings_service.dart';
@@ -1067,7 +1068,7 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
         // 古い形の連携の値（_lineUserIdCtrl）は、保存でそのまま引き継ぐ
         const SizedBox(height: 14),
         ListenableBuilder(
-          listenable: LineService.instance,
+          listenable: Listenable.merge([LineService.instance, PickupConfirmService.instance]),
           builder: (context, _) => _buildLineLinkageSection(),
         ),
       ],
@@ -1075,6 +1076,58 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
   }
 
   // ── LINE 連携セクション（段3-0: 保護者ごとのつながり）──────────────────
+
+  /// 当日の確認を送る保護者（段3-C）。保護者が 2 人以上（ブロックしていない）ときだけ出す。
+  /// 選んでいなければ、最初に連携した保護者に送る。
+  Widget _buildConfirmTarget(String customerId, List<LineLinkContact> contacts) {
+    final dateFmt = DateFormat('M/d');
+    final active = <(int, LineLinkContact)>[
+      for (var i = 0; i < contacts.length; i++)
+        if (!contacts[i].blocked) (i, contacts[i]),
+    ];
+    final byLinked = [...active]..sort((a, b) => (a.$2.linkedAt ?? DateTime(2000))
+        .compareTo(b.$2.linkedAt ?? DateTime(2000)));
+    final chosen = PickupConfirmService.instance.confirmTargetOf(customerId);
+    final value = active.any((x) => x.$2.contactId == chosen)
+        ? chosen!
+        : byLinked.first.$2.contactId;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          const Text('当日の確認を送る保護者', style: TextStyle(fontSize: 12)),
+          DropdownButton<String>(
+            key: const Key('customerLineConfirmTarget'),
+            value: value,
+            itemHeight: 48,
+            items: [
+              for (final (i, c) in active)
+                DropdownMenuItem(
+                  value: c.contactId,
+                  child: Text(
+                    '保護者 ${i + 1}'
+                    '${c.linkedAt == null ? '' : '（${dateFmt.format(c.linkedAt!)} 連携）'}'
+                    '${c.contactId == byLinked.first.$2.contactId ? '・最初に連携' : ''}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+            ],
+            onChanged: (v) async {
+              if (v == null || v == value) return;
+              try {
+                await PickupConfirmService.instance.setConfirmTarget(customerId, v);
+              } on StaffNotSelectedException {
+                // 担当者を選ばなかった（変えない）
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
 
   /// 連携コードの発行・連携状況（保護者ごと）の表示・解除。
   /// 連携状況は facilities/{f}/lineLinkStatus（Functions が書く）を表示する。生の LINE の ID は出さない。
@@ -1177,6 +1230,7 @@ class _CustomerEditScreenState extends State<CustomerEditScreen> {
                 ],
               ),
             ),
+          if (customer != null && active >= 2) _buildConfirmTarget(customer.id, contacts),
           if (hasLegacy)
             const Padding(
               padding: EdgeInsets.only(top: 6),

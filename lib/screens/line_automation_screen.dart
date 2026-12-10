@@ -15,7 +15,8 @@ import '../widgets/standard_density.dart';
 ///
 /// 送る曜日と時刻・再送の間隔と回数・期日・文面・月の通数の上限を入れて保存する。
 /// 値は保存の前に丸め、Functions も読むたびに丸め直す。
-/// 段3-0 では、保存できるところまで（実際に送るのは次の段で作る）。
+/// 段3-C（2026-12-10）: 当日の確認を使うか・時刻の無い児童の締め切り・時刻の無い児童への文面を足した。
+/// 週の入力の依頼は、次の段で送る（今は保存だけ）。
 class LineAutomationScreen extends StatelessWidget {
   const LineAutomationScreen({super.key});
 
@@ -39,9 +40,10 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
   static const _tplLabels = {
     'weeklyRequest': ('週の入力の依頼', '{deadline} に期日が入ります'),
     'weeklyReminder': ('未入力の保護者へのお知らせ', '{deadline} に期日が入ります'),
-    'dayConfirm': ('当日の確認', '{time} にお迎えの時刻が入ります'),
+    'dayConfirm': ('当日の確認（お迎えの時刻がある児童）', '{time} にお迎えの時刻が入ります'),
+    'dayConfirmNoTime': ('当日の確認（お迎えなし・時刻の無い児童）', '時刻は入りません'),
     'cancelConfirm': ('「いいえ」のときの確かめ', ''),
-    'policy': ('当日の中止や不在の扱い', '当日の確認に添えます'),
+    'policy': ('当日の中止や不在の扱い', '「いいえ」の確かめと、中止したときの返事に添えます'),
   };
 
   @override
@@ -250,8 +252,8 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('自動送信を使う'),
                       subtitle: const Text(
-                          '使うと、下の曜日と時刻に Functions が送ります。'
-                          '今は送るものがまだありません（週の入力の依頼・当日の確認は、次の段で足します）。',
+                          '使うと、下の時刻に Functions が送ります。止めると何も送りません。'
+                          '今送るのは当日の確認だけです（週の入力の依頼は次の段で足します）。',
                           style: TextStyle(fontSize: 12)),
                       value: _s.enabled,
                       onChanged: (v) => setState(() => _s = _s.copyWith(enabled: v)),
@@ -287,6 +289,17 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                         (v) => setState(() => _s = _s.copyWith(weeklyDeadline: v))),
                   ]),
                   _card('当日の確認', Icons.today_outlined, [
+                    SwitchListTile(
+                      key: const Key('lineDayConfirmEnabled'),
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('当日の確認を使う'),
+                      subtitle: const Text(
+                          'その日に利用の予定がある児童の保護者へ「はい」「いいえ」を送ります。'
+                          '上の「自動送信を使う」も入れたときだけ送ります。',
+                          style: TextStyle(fontSize: 12)),
+                      value: _s.dayConfirmEnabled,
+                      onChanged: (v) => setState(() => _s = _s.copyWith(dayConfirmEnabled: v)),
+                    ),
                     Row(children: [
                       const Expanded(child: Text('送る時刻', style: TextStyle(fontSize: 13))),
                       OutlinedButton(
@@ -309,6 +322,29 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                     _stepper('lineChangeCutoff', '選び直せるのは、お迎えの何分前まで', '分',
                         _s.dayConfirmChangeCutoffMinutes, LineAutomationSettings.changeCutoffRange,
                         (v) => setState(() => _s = _s.copyWith(dayConfirmChangeCutoffMinutes: v))),
+                    Row(children: [
+                      const Expanded(
+                        child: Text('お迎えなし・時刻の無い児童の締め切り',
+                            style: TextStyle(fontSize: 13)),
+                      ),
+                      OutlinedButton(
+                        key: const Key('lineNoTimeCutoff'),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(88, 48)),
+                        onPressed: () async {
+                          final t = await _time('時刻の無い児童の締め切り', _s.dayConfirmNoTimeCutoff);
+                          if (t != null) {
+                            setState(() => _s = _s.copyWith(dayConfirmNoTimeCutoff: t));
+                          }
+                        },
+                        child: Text(_s.dayConfirmNoTimeCutoff),
+                      ),
+                    ]),
+                    const SizedBox(height: 4),
+                    const Text(
+                      '返事が無いまま再送の回数を使い切ると「電話待ち」になります。'
+                      '締め切りを過ぎると、LINE では中止も取り消しもできません（「はい」は受け付けます）。',
+                      style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+                    ),
                   ]),
                   _card('文面', Icons.edit_note_outlined, [
                     for (final e in _tplLabels.entries)

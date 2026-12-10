@@ -9,6 +9,7 @@ import '../models/app_settings.dart';
 import '../services/app_version.dart';
 import 'school_times_screen.dart';
 import 'line_automation_screen.dart';
+import 'pickup_confirm_screen.dart';
 import '../services/line_service.dart';
 import '../verify/verify_config.dart';
 import '../verify/verify_faults.dart';
@@ -1253,7 +1254,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Text(
                 '週の入力の依頼・当日の確認を送る曜日と時刻、再送、期日、文面、月の通数の上限を決めます。'
-                '（今は${a.enabled ? '使う' : '使わない'}設定。今月 ${u?.count ?? 0}通 / 上限 ${u?.limit ?? a.monthlyLimit}通）',
+                '（今は${a.enabled ? '使う' : '使わない'}設定・当日の確認は'
+                '${a.enabled && a.dayConfirmEnabled ? '使う' : '使わない'}。'
+                '今月 ${u?.count ?? 0}通 / 上限 ${u?.limit ?? a.monthlyLimit}通）',
                 key: const Key('settingsLineAutomationSummary'),
                 style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
               ),
@@ -1265,6 +1268,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: const Text('LINE の自動送信を開く'),
                 onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(builder: (_) => const LineAutomationScreen())),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('settingsPickupConfirm'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('今日の当日の確認の一覧を開く'),
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const PickupConfirmScreen())),
               ),
             ],
           ),

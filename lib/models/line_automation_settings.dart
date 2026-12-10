@@ -43,6 +43,9 @@ class LineTemplates {
   final String weeklyRequest;
   final String weeklyReminder;
   final String dayConfirm;
+
+  /// お迎えの時刻が無い児童（お迎えなし・時刻が未設定）への当日の確認（段3-C）
+  final String dayConfirmNoTime;
   final String cancelConfirm;
   final String policy;
 
@@ -50,6 +53,7 @@ class LineTemplates {
     required this.weeklyRequest,
     required this.weeklyReminder,
     required this.dayConfirm,
+    required this.dayConfirmNoTime,
     required this.cancelConfirm,
     required this.policy,
   });
@@ -58,6 +62,7 @@ class LineTemplates {
     weeklyRequest: '来週の利用予定日と、その日の時間割を入力してください。\n期日: {deadline}',
     weeklyReminder: '来週の利用予定がまだ入力されていません。\n期日: {deadline}',
     dayConfirm: '本日ご利用予定です。{time}にお迎えに上がる予定ですが、よろしいでしょうか。',
+    dayConfirmNoTime: '本日ご利用予定です。ご利用でよろしいでしょうか。',
     cancelConfirm: '本当によろしいですか。本日のご利用は中止となります。',
     policy: '当日の中止や不在は、保護者さまのご責任となります。',
   );
@@ -66,6 +71,7 @@ class LineTemplates {
         'weeklyRequest': weeklyRequest,
         'weeklyReminder': weeklyReminder,
         'dayConfirm': dayConfirm,
+        'dayConfirmNoTime': dayConfirmNoTime,
         'cancelConfirm': cancelConfirm,
         'policy': policy,
       };
@@ -86,6 +92,7 @@ class LineTemplates {
       weeklyRequest: _t(m['weeklyRequest'], d.weeklyRequest),
       weeklyReminder: _t(m['weeklyReminder'], d.weeklyReminder),
       dayConfirm: _t(m['dayConfirm'], d.dayConfirm),
+      dayConfirmNoTime: _t(m['dayConfirmNoTime'], d.dayConfirmNoTime),
       cancelConfirm: _t(m['cancelConfirm'], d.cancelConfirm),
       policy: _t(m['policy'], d.policy),
     );
@@ -113,6 +120,9 @@ class LineAutomationSettings {
   /// 週の入力の期日（既定: 日 21:00）
   final WeeklyTime weeklyDeadline;
 
+  /// 当日の確認を使うか（段3-C。既定は使わない。[enabled] と両方 true のときだけ送る）
+  final bool dayConfirmEnabled;
+
   /// 当日の確認を送る時刻（既定 11:00）
   final String dayConfirmTime;
 
@@ -125,6 +135,9 @@ class LineAutomationSettings {
   /// 「はい」「いいえ」を選び直せるのは、お迎えの何分前まで
   final int dayConfirmChangeCutoffMinutes;
 
+  /// お迎えの時刻が無い児童（お迎えなし・時刻が未設定）の締め切りの時刻（段3-C。既定 13:00）
+  final String dayConfirmNoTimeCutoff;
+
   final LineTemplates templates;
 
   /// 月の通数の上限（超えそうなら送らずに止める）
@@ -135,10 +148,12 @@ class LineAutomationSettings {
     this.weeklyRequest = const WeeklyTime(6, '19:00'),
     this.weeklyReminders = const [WeeklyTime(6, '21:00'), WeeklyTime(7, '18:00')],
     this.weeklyDeadline = const WeeklyTime(7, '21:00'),
+    this.dayConfirmEnabled = false,
     this.dayConfirmTime = '11:00',
     this.dayConfirmResendIntervalMinutes = 60,
     this.dayConfirmResendCount = 1,
     this.dayConfirmChangeCutoffMinutes = 60,
+    this.dayConfirmNoTimeCutoff = '13:00',
     this.templates = LineTemplates.defaults,
     this.monthlyLimit = defaultMonthlyLimit,
   });
@@ -183,6 +198,7 @@ class LineAutomationSettings {
       weeklyRequest: WeeklyTime.read(raw['weeklyRequest'], d.weeklyRequest),
       weeklyReminders: List.unmodifiable(reminders),
       weeklyDeadline: WeeklyTime.read(raw['weeklyDeadline'], d.weeklyDeadline),
+      dayConfirmEnabled: raw['dayConfirmEnabled'] == true,
       dayConfirmTime: normalizeTime(raw['dayConfirmTime']) ?? d.dayConfirmTime,
       dayConfirmResendIntervalMinutes: clampTo(raw['dayConfirmResendIntervalMinutes'],
           resendIntervalRange, d.dayConfirmResendIntervalMinutes),
@@ -190,6 +206,8 @@ class LineAutomationSettings {
           clampTo(raw['dayConfirmResendCount'], resendCountRange, d.dayConfirmResendCount),
       dayConfirmChangeCutoffMinutes: clampTo(raw['dayConfirmChangeCutoffMinutes'],
           changeCutoffRange, d.dayConfirmChangeCutoffMinutes),
+      dayConfirmNoTimeCutoff:
+          normalizeTime(raw['dayConfirmNoTimeCutoff']) ?? d.dayConfirmNoTimeCutoff,
       templates: LineTemplates.read(raw['templates']),
       monthlyLimit: clampTo(raw['monthlyLimit'], monthlyLimitRange, d.monthlyLimit),
     );
@@ -200,10 +218,12 @@ class LineAutomationSettings {
         'weeklyRequest': weeklyRequest.toMap(),
         'weeklyReminders': [for (final r in weeklyReminders) r.toMap()],
         'weeklyDeadline': weeklyDeadline.toMap(),
+        'dayConfirmEnabled': dayConfirmEnabled,
         'dayConfirmTime': dayConfirmTime,
         'dayConfirmResendIntervalMinutes': dayConfirmResendIntervalMinutes,
         'dayConfirmResendCount': dayConfirmResendCount,
         'dayConfirmChangeCutoffMinutes': dayConfirmChangeCutoffMinutes,
+        'dayConfirmNoTimeCutoff': dayConfirmNoTimeCutoff,
         'templates': templates.toMap(),
         'monthlyLimit': monthlyLimit,
       };
@@ -216,10 +236,12 @@ class LineAutomationSettings {
     WeeklyTime? weeklyRequest,
     List<WeeklyTime>? weeklyReminders,
     WeeklyTime? weeklyDeadline,
+    bool? dayConfirmEnabled,
     String? dayConfirmTime,
     int? dayConfirmResendIntervalMinutes,
     int? dayConfirmResendCount,
     int? dayConfirmChangeCutoffMinutes,
+    String? dayConfirmNoTimeCutoff,
     LineTemplates? templates,
     int? monthlyLimit,
   }) =>
@@ -228,12 +250,14 @@ class LineAutomationSettings {
         weeklyRequest: weeklyRequest ?? this.weeklyRequest,
         weeklyReminders: weeklyReminders ?? this.weeklyReminders,
         weeklyDeadline: weeklyDeadline ?? this.weeklyDeadline,
+        dayConfirmEnabled: dayConfirmEnabled ?? this.dayConfirmEnabled,
         dayConfirmTime: dayConfirmTime ?? this.dayConfirmTime,
         dayConfirmResendIntervalMinutes:
             dayConfirmResendIntervalMinutes ?? this.dayConfirmResendIntervalMinutes,
         dayConfirmResendCount: dayConfirmResendCount ?? this.dayConfirmResendCount,
         dayConfirmChangeCutoffMinutes:
             dayConfirmChangeCutoffMinutes ?? this.dayConfirmChangeCutoffMinutes,
+        dayConfirmNoTimeCutoff: dayConfirmNoTimeCutoff ?? this.dayConfirmNoTimeCutoff,
         templates: templates ?? this.templates,
         monthlyLimit: monthlyLimit ?? this.monthlyLimit,
       );

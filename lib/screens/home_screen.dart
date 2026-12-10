@@ -19,6 +19,8 @@ import 'attendance_screen.dart';
 import 'grade_check_screen.dart';
 import 'line_automation_screen.dart';
 import '../services/line_service.dart';
+import '../services/pickup_confirm_service.dart';
+import 'pickup_confirm_screen.dart';
 import 'daily_journal_screen.dart';
 import 'next_day_booking_screen.dart';
 import 'customer_management_screen.dart';
@@ -737,6 +739,13 @@ class _HomeScreenState extends State<HomeScreen> {
               builder: (context, _) => _buildLineQuota(context, padding),
             ),
 
+            // 段3-C: 当日の確認（電話待ち・当日の中止の人数）。使う設定か、記録があるときだけ出す
+            ListenableBuilder(
+              listenable: Listenable.merge(
+                  [PickupConfirmService.instance, LineService.instance]),
+              builder: (context, _) => _buildPickupConfirm(context, padding),
+            ),
+
             // グリッドメニュー
             // 入場スタガーは画面を開いた最初の 1 回だけ（StaggerScope の窓）。
             // 画面幅の変更・バッジ更新などの再ビルドでは再生しない
@@ -805,6 +814,70 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const Icon(Icons.chevron_right, color: AppColors.error),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 当日の確認（段3-C）: 「電話待ち N名」「当日の中止 N名」。押すと当日の確認の一覧
+  Widget _buildPickupConfirm(BuildContext context, double padding) {
+    final svc = PickupConfirmService.instance;
+    final wait = svc.phoneWaitCount;
+    final cancelled = svc.cancelledCount;
+    if (!svc.enabled && wait == 0 && cancelled == 0) return const SizedBox.shrink();
+    final alert = wait > 0 || cancelled > 0;
+    final color = alert ? AppColors.error : AppColors.info;
+    Widget mark(String keyName, String text, bool on) => Container(
+          key: Key(keyName),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(
+            color: on ? AppColors.error.withValues(alpha: 0.12) : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+                color: (on ? AppColors.error : AppColors.onSurfaceVariant)
+                    .withValues(alpha: 0.5)),
+          ),
+          child: Text(text,
+              style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: on ? AppColors.error : AppColors.onSurfaceVariant)),
+        );
+    return Padding(
+      padding: EdgeInsets.fromLTRB(padding, 0, padding, 4),
+      child: Material(
+        color: color.withValues(alpha: 0.06),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: color.withValues(alpha: 0.4)),
+        ),
+        child: InkWell(
+          key: const Key('homePickupConfirm'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.push(context,
+              MaterialPageRoute<void>(builder: (_) => const PickupConfirmScreen())),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                Icon(Icons.fact_check_outlined, size: 18, color: color),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text('当日の確認', style: TextStyle(fontWeight: FontWeight.w700)),
+                      mark('homePhoneWait', '電話待ち $wait名', wait > 0),
+                      mark('homeDayCancel', '当日の中止 $cancelled名', cancelled > 0),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, color: color),
               ]),
             ),
           ),
