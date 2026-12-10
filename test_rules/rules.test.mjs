@@ -19,6 +19,8 @@ import {
   getDoc,
   getDocs,
   collection,
+  query,
+  where,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -1342,5 +1344,47 @@ describe('利用当日の確認（段3-C。2026-12-10）', () => {
       });
     });
     await assertSucceeds(updateDoc(doc(memberA(), `facilities/${FAC}/scheduleEntries/${D}_d2`), audited({ status: 'planned' })));
+  });
+});
+
+describe('週の依頼・週の提出（段3-A。2026-12-10）', () => {
+  const W = '2026-W51';
+  const S = (id) => `facilities/${FAC}/weeklySubmissions/${id}`;
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, S(`${W}_d1`)), {
+        weekKey: W, customerId: 'd1', customerName: '架空 一', status: 'submitted', late: false,
+        days: [{ date: '2026-12-14', use: true, typeId: null, typeName: null, time: null }],
+        submittedBy: 'e'.repeat(32), revision: 1, noticeCount: 1,
+      });
+      await setDoc(doc(db, `facilities/${FAC}/weeklyRequests/${W}`), { weekKey: W, requestSent: 3 });
+      await setDoc(doc(db, `facilities/${FAC}/weeklyResendMarks/2026-12-13_${'e'.repeat(32)}`), { customerId: 'd1' });
+    });
+  });
+
+  test('所属する職員は提出と依頼を読める。ほかの事業所・所属の無いアカウントは読めない', async () => {
+    await assertSucceeds(getDoc(doc(memberA(), S(`${W}_d1`))));
+    await assertSucceeds(getDocs(query(collection(memberA(), `facilities/${FAC}/weeklySubmissions`), where('weekKey', '==', W))));
+    await assertSucceeds(getDoc(doc(memberA(), `facilities/${FAC}/weeklyRequests/${W}`)));
+    for (const db of [memberB(), noMembership()]) {
+      await assertFails(getDoc(doc(db, S(`${W}_d1`))));
+      await assertFails(getDoc(doc(db, `facilities/${FAC}/weeklyRequests/${W}`)));
+    }
+  });
+
+  test('保護者の申請・依頼は職員から書けない・消せない（担当者の記録を付けても）', async () => {
+    const ref = doc(memberA(), S(`${W}_d1`));
+    await assertFails(updateDoc(ref, audited({ status: 'not_submitted' })));
+    await assertFails(setDoc(doc(memberA(), S(`${W}_d2`)), audited({ weekKey: W, customerId: 'd2', status: 'submitted' })));
+    await assertFails(deleteDoc(ref));
+    await assertFails(setDoc(doc(memberA(), `facilities/${FAC}/weeklyRequests/${W}`), audited({ weekKey: W })));
+  });
+
+  test('手での送り直しの印は職員も読めない・書けない', async () => {
+    const M = `facilities/${FAC}/weeklyResendMarks/2026-12-13_${'e'.repeat(32)}`;
+    await assertFails(getDoc(doc(memberA(), M)));
+    await assertFails(deleteDoc(doc(memberA(), M)));
+    await assertFails(setDoc(doc(memberA(), `facilities/${FAC}/weeklyResendMarks/x`), audited({ customerId: 'd1' })));
   });
 });

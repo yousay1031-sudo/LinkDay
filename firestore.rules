@@ -150,9 +150,12 @@ service cloud.firestore {
     // 段3-0: 事業所の下の保護者向け LINE の保存先（どれも Cloud Functions だけが書く）。
     // 段3-C: 当日の確認（pickupConfirmations。職員は電話の欄だけ）と、当日の確認を送る保護者
     // （lineConfirmTargets。職員が選ぶ）を足した。
+    // 段3-A: 週の依頼（weeklyRequests）・週の提出（weeklySubmissions。保護者の申請は Functions だけが書く。
+    // 承認の欄は次の段）・手での送り直しの印（weeklyResendMarks）を足した。職員は読むだけ。
     function LINE_FACILITY_COLLECTIONS() {
       return ['lineContacts', 'lineLinkStatus', 'lineMessageLog', 'lineSendMarks', 'lineUsage',
-        'pickupConfirmations', 'lineConfirmTargets'];
+        'pickupConfirmations', 'lineConfirmTargets',
+        'weeklyRequests', 'weeklySubmissions', 'weeklyResendMarks'];
     }
 
     // ── 当日の確認の電話の欄（段3-C）──────────────────────────
@@ -378,6 +381,19 @@ service cloud.firestore {
       match /lineUsage/{month} {
         allow read: if isMemberOf(facilityId);
         allow write: if false;
+      }
+      // 段3-A: 週の依頼・週の提出（保護者の申請）は Functions だけが書く。所属する職員は読むだけ
+      match /weeklyRequests/{weekKey} {
+        allow read: if isMemberOf(facilityId);
+        allow write: if false;
+      }
+      match /weeklySubmissions/{docId} {
+        allow read: if isMemberOf(facilityId);
+        allow write: if false;
+      }
+      // 段3-A: 手での送り直しの印（Functions だけ。職員も読まない）
+      match /weeklyResendMarks/{markId} {
+        allow read, write: if false;
       }
       // 段3-C: 当日の確認。所属する職員は読める。書けるのは電話の欄だけ（上の関数）。消せない
       match /pickupConfirmations/{docId} {
