@@ -2,12 +2,15 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import '../data/fs_values.dart';
 import '../data/staff_session.dart';
 import '../models/customer.dart';
 import '../models/school_timetable.dart';
+import '../models/weekly_submission.dart';
 import '../services/school_service.dart';
 import '../services/settings_service.dart';
 import '../services/timetable_service.dart';
+import '../services/weekly_submission_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/standard_density.dart';
 import '../utils/week_util.dart';
@@ -45,6 +48,9 @@ class _TimetableInputPage extends StatefulWidget {
 class _TimetableInputScreenState extends State<_TimetableInputPage> {
   late DateTime _monday = WeekUtil.weekStartFromDate(widget.initialDate);
   TimetableWeek? _week;
+
+  /// 段3-B: その週の保護者の申請（提出のある児童だけ。読めなければ空）
+  Map<String, WeeklySubmission> _requests = const {};
   Object? _error;
   bool _saving = false;
 
@@ -85,6 +91,13 @@ class _TimetableInputScreenState extends State<_TimetableInputPage> {
     });
     try {
       final w = await TimetableService.instance.load(_monday);
+      try {
+        _requests = await WeeklySubmissionService.instance
+            .fetchWeek(WeekUtil.weekKeyFromDate(_monday))
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        _requests = const {};
+      }
       if (!mounted) return;
       _cells.clear();
       _fromPrev.clear();
@@ -313,7 +326,7 @@ class _TimetableInputScreenState extends State<_TimetableInputPage> {
             if (r.byHand.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text('手で入れた時刻がある ${r.byHand.length}名は、上書きしませんでした。',
+                child: Text('手で入れた時刻（保護者の申請の時刻を含む）がある ${r.byHand.length}名は、上書きしませんでした。',
                     key: const Key('timetableSavedByHand'),
                     style: const TextStyle(color: AppColors.primaryDark)),
               ),
@@ -465,7 +478,50 @@ class _TimetableInputScreenState extends State<_TimetableInputPage> {
     );
   }
 
+  /// 申請から、この行の曜日ごとの選択（その行の児童がみな申請を出していて、
+  /// その日に使う児童の型（なければ時刻）がそろっている日だけ）。使えなければ null
+  Map<int, DayChoice>? _fromRequests(TimetableRow r) {
+    final ids = {for (final l in r.kids.values) ...l.map((c) => c.id)};
+    if (ids.isEmpty) return null;
+    final subs = <WeeklySubmission>[];
+    for (final id in ids) {
+      final s = _requests[id];
+      if (s == null || !s.isSubmitted || s.days == null) return null;
+      subs.add(s);
+    }
+    final out = <int, DayChoice>{};
+    for (final wd in TimetableService.weekdays) {
+      final ds = dateOnlyToString(_dateOf(wd))!;
+      final used = <WeeklySubmissionDay>[];
+      for (final s in subs) {
+        final d = s.dayOf(ds);
+        if (d != null && d.use) used.add(d);
+      }
+      if (used.isEmpty) continue;
+      final f = used.first;
+      if (f.typeId != null && used.every((d) => d.typeId == f.typeId)) {
+        out[wd] = DayChoice.type(f.typeId!, f.typeName ?? '');
+      } else if (f.typeId == null && f.time != null && used.every((d) => d.typeId == null && d.time == f.time)) {
+        out[wd] = DayChoice.time(f.time!);
+      }
+    }
+    return out.isEmpty ? null : out;
+  }
+
+  void _applyRequests(TimetableRow r, Map<int, DayChoice> m) {
+    setState(() {
+      for (final e in m.entries) {
+        _cells[(r.key, e.key)] = e.value;
+        _fromPrev.remove((r.key, e.key));
+        _edited.add((r.key, e.key));
+      }
+    });
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('申請から ${m.length}日分を入れました（まだ保存していません）')));
+  }
+
   Widget _rowCard(TimetableRow r) {
+    final fromReq = _fromRequests(r);
     final k = r.key;
     final s = SchoolService.instance.byName(k.school);
     final noTimes = s != null &&
@@ -502,6 +558,17 @@ class _TimetableInputScreenState extends State<_TimetableInputPage> {
                   onPressed: () => SchoolTimesScreen.openSchool(context, k.school),
                 ),
             ]),
+            if (fromReq != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: ValueKey('ttRowRequests_${k.school}_${k.grade}'),
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                  icon: const Icon(Icons.fact_check_outlined, size: 18),
+                  label: const Text('申請をこの行に使う'),
+                  onPressed: () => _applyRequests(r, fromReq),
+                ),
+              ),
             const SizedBox(height: 4),
             LayoutBuilder(builder: (context, box) {
               final cols = box.maxWidth >= 900 ? 6 : (box.maxWidth >= 500 ? 3 : 2);

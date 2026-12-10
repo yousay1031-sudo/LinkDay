@@ -49,6 +49,9 @@ class LineTemplates {
   final String cancelConfirm;
   final String policy;
 
+  /// 承認の結果、申請と違うところ（見送り・直し）があったときの知らせ（段3-B）
+  final String weeklyResult;
+
   const LineTemplates({
     required this.weeklyRequest,
     required this.weeklyReminder,
@@ -56,6 +59,7 @@ class LineTemplates {
     required this.dayConfirmNoTime,
     required this.cancelConfirm,
     required this.policy,
+    required this.weeklyResult,
   });
 
   static const defaults = LineTemplates(
@@ -65,6 +69,8 @@ class LineTemplates {
     dayConfirmNoTime: '本日ご利用予定です。ご利用でよろしいでしょうか。',
     cancelConfirm: '本当によろしいですか。本日のご利用は中止となります。',
     policy: '当日の中止や不在は、保護者さまのご責任となります。',
+    weeklyResult: '来週の利用予定を施設で確かめました。申請と違うところがありますので、ご確認ください。\n'
+        'ご不明な点は施設へお電話ください。',
   );
 
   Map<String, dynamic> toMap() => {
@@ -74,6 +80,7 @@ class LineTemplates {
         'dayConfirmNoTime': dayConfirmNoTime,
         'cancelConfirm': cancelConfirm,
         'policy': policy,
+        'weeklyResult': weeklyResult,
       };
 
   static String _t(Object? v, String fallback) {
@@ -95,6 +102,7 @@ class LineTemplates {
       dayConfirmNoTime: _t(m['dayConfirmNoTime'], d.dayConfirmNoTime),
       cancelConfirm: _t(m['cancelConfirm'], d.cancelConfirm),
       policy: _t(m['policy'], d.policy),
+      weeklyResult: _t(m['weeklyResult'], d.weeklyResult),
     );
   }
 

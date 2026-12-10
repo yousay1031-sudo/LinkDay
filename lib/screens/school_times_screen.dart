@@ -136,7 +136,7 @@ Future<void> afterSchoolTimesChanged(BuildContext context, {String? schoolName})
         .reapplyFuture(today: today, schoolName: schoolName);
     if (!context.mounted) return;
     showSuccessSnack(context,
-        '先の予定の時刻を直しました（対象 ${r.applied.length}名${r.byHand.isEmpty ? '' : '・手で入れた ${r.byHand.length}名は直していません'}）');
+        '先の予定の時刻を直しました（対象 ${r.applied.length}名${r.byHand.isEmpty ? '' : '・手で入れた時刻と保護者の申請の時刻の ${r.byHand.length}名は直していません'}）');
   } on StaffNotSelectedException {
     return;
   }

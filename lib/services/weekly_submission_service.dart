@@ -132,6 +132,20 @@ class WeeklySubmissionService extends ChangeNotifier {
 
   WeeklySubmission? recordOf(String customerId) => _records[customerId];
 
+  /// その週の提出を 1 回だけ読む（時間割の入力の「申請をこの行に使う」。購読中の週ならそれを使う）
+  Future<Map<String, WeeklySubmission>> fetchWeek(String key) async {
+    if (_attached && key == _weekKey) return Map.of(_records);
+    final snap = await FacilityContext.instance
+        .col(WeeklySubmission.collection)
+        .where('weekKey', isEqualTo: key)
+        .get();
+    return {
+      for (final d in snap.docs)
+        if (WeeklySubmission.fromFirestore(d.id, d.data(), readTime: readTimestamp) case final r?)
+          r.customerId: r,
+    };
+  }
+
   /// 週の依頼を使う設定か（自動送信と週の依頼の両方）
   bool get enabled {
     final a = LineService.instance.automation;
@@ -155,7 +169,11 @@ class WeeklySubmissionService extends ChangeNotifier {
   static const _order = [
     WeeklySubmissionState.overdue,
     WeeklySubmissionState.notSubmitted,
+    WeeklySubmissionState.resubmitted,
     WeeklySubmissionState.submitted,
+    WeeklySubmissionState.partial,
+    WeeklySubmissionState.skipped,
+    WeeklySubmissionState.approved,
     WeeklySubmissionState.notLinked,
   ];
 
@@ -174,7 +192,7 @@ class WeeklySubmissionService extends ChangeNotifier {
       final c = cs.getCustomerById(id);
       final WeeklySubmissionState state;
       if (rec != null && rec.isSubmitted) {
-        state = WeeklySubmissionState.submitted;
+        state = rec.approvalState;
       } else if (_linked(id)) {
         state = passed ? WeeklySubmissionState.overdue : WeeklySubmissionState.notSubmitted;
       } else {
@@ -203,6 +221,10 @@ class WeeklySubmissionService extends ChangeNotifier {
 
   /// ホームの「未提出 N名」: 依頼の対象の週で、最後の再送のあと（または期日のあと）も未提出の人数。
   /// 出さないときは 0
+  /// ホームの「承認待ち N名」（段3-B）: 表示中の週で、承認待ち（出し直しを含む）の人数
+  int get pendingApprovalCount =>
+      rows().where((r) => r.state.waitingApproval).length;
+
   int get homeUnsubmittedCount {
     if (!enabled || weekKey != targetWeekKey) return 0;
     if (_finalReminderAt == null && !deadlinePassed) return 0;

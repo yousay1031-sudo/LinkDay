@@ -10,6 +10,7 @@ import '../services/app_version.dart';
 import 'school_times_screen.dart';
 import 'line_automation_screen.dart';
 import 'pickup_confirm_screen.dart';
+import 'weekly_approval_screen.dart';
 import 'weekly_submission_screen.dart';
 import '../services/line_service.dart';
 import '../verify/verify_config.dart';
@@ -1287,6 +1288,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: const Text('週の提出状況を開く'),
                 onPressed: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(builder: (_) => const WeeklySubmissionScreen())),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                key: const Key('settingsWeeklyApproval'),
+                style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                icon: const Icon(Icons.fact_check_outlined),
+                label: const Text('週の申請の承認を開く'),
+                onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const WeeklyApprovalScreen())),
               ),
             ],
           ),

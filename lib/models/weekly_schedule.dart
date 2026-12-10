@@ -110,10 +110,12 @@ class ScheduleEntry {
     this.pickupTimeSource,
   });
 
-  /// この予定で、職員が手で時刻を入れた（または消した）。同じ学校・学年へのまとめての入力で上書きしない
+  /// この予定で、職員が手で時刻を入れた（または消した）か、保護者の申請を承認して入れた（段3-B）。
+  /// 同じ学校・学年へのまとめての入力・時間割の入力・学校の表の直しで上書きしない
   bool get pickupTimeByHand =>
       pickupTimeSource == PickupTimeSource.manual ||
-      pickupTimeSource == PickupTimeSource.cleared;
+      pickupTimeSource == PickupTimeSource.cleared ||
+      pickupTimeSource == PickupTimeSource.guardian;
 
   /// 職員がこの予定で選んだお迎え先（選んでいなければ null。前回・ふだんから決める）
   PickupChoice? get explicitPickup {
@@ -190,6 +192,11 @@ class PickupTimeSource {
   /// 空。時間割の入力で型や時刻を選び直すと「お迎えなし」を戻す。次の日のお迎え先の引き継ぎ
   /// （前回選んだお迎え先）には使わない
   static const String schoolNone = 'schoolNone';
+
+  /// 保護者の申請（週の入力）を職員が承認して入れた（段3-B。2026-12-10）。
+  /// 手で入れた時刻と同じ強さ（時間割の入力・学校の表の直し・まとめての入力で上書きしない。
+  /// 職員がその日に手で入れ直せば、手で入れた時刻になる）
+  static const String guardian = 'guardian';
 }
 
 /// 時間割の入力で、その日の予定に入れるもの（時刻か「お迎えなし」）

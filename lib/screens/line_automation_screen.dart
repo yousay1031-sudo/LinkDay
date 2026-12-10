@@ -44,6 +44,7 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
     'dayConfirmNoTime': ('当日の確認（お迎えなし・時刻の無い児童）', '時刻は入りません'),
     'cancelConfirm': ('「いいえ」のときの確かめ', ''),
     'policy': ('当日の中止や不在の扱い', '「いいえ」の確かめと、中止したときの返事に添えます'),
+    'weeklyResult': ('承認の結果（見送り・直しがあったとき）', '下に、見送り・直した日と申請の内容が児童ごとに付きます'),
   };
 
   @override

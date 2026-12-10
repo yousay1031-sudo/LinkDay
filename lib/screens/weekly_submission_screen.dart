@@ -11,12 +11,13 @@ import '../theme/app_theme.dart';
 import '../utils/week_util.dart';
 import '../widgets/standard_density.dart';
 import 'line_automation_screen.dart';
+import 'weekly_approval_screen.dart';
 
 /// 週の提出状況（段3-A。2026-12-10）
 ///
 /// 児童（保護者）ごとに、未提出／提出済み（承認待ち）／LINE 未連携、提出日時、遅れ、知らせの回数。
 /// 期日を過ぎた未提出は上にまとめて赤で出す。提出された中身（日ごとの使う／使わないと時間割）を読め、
-/// 未提出の保護者へ手で知らせを送り直せる（1 人 1 日 1 回まで）。承認は次の段。
+/// 未提出の保護者へ手で知らせを送り直せる（1 人 1 日 1 回まで）。承認は承認の画面（weekly_approval_screen.dart）。
 class WeeklySubmissionScreen extends StatelessWidget {
   const WeeklySubmissionScreen({super.key});
 
@@ -42,7 +43,13 @@ class _WeeklySubmissionPageState extends State<_WeeklySubmissionPage> {
       case WeeklySubmissionState.notSubmitted:
         return AppColors.warning;
       case WeeklySubmissionState.submitted:
+      case WeeklySubmissionState.resubmitted:
+        return AppColors.info;
+      case WeeklySubmissionState.approved:
         return AppColors.success;
+      case WeeklySubmissionState.partial:
+      case WeeklySubmissionState.skipped:
+        return AppColors.primaryDark;
       case WeeklySubmissionState.notLinked:
         return AppColors.onSurfaceVariant;
     }
@@ -62,7 +69,7 @@ class _WeeklySubmissionPageState extends State<_WeeklySubmissionPage> {
   String _details(WeeklySubmissionRow row) {
     final parts = <String>[];
     final at = row.submittedAt;
-    if (row.state == WeeklySubmissionState.submitted && at != null) {
+    if (row.state.hasRequest && at != null) {
       parts.add('提出 ${weeklyDateTimeLabel(at)}');
       if ((row.record?.revision ?? 0) > 1) parts.add('${row.record!.revision}回目');
     }
@@ -135,7 +142,7 @@ class _WeeklySubmissionPageState extends State<_WeeklySubmissionPage> {
                     ]),
                   ),
                 const SizedBox(height: 8),
-                const Text('承認と予定への書き込みは、次の段で足します（今は読むだけ）。',
+                const Text('承認と予定への書き込みは「承認する」から行います。',
                     style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant)),
               ],
             ),
@@ -199,13 +206,24 @@ class _WeeklySubmissionPageState extends State<_WeeklySubmissionPage> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                if (row.state == WeeklySubmissionState.submitted)
+                if (row.state.hasRequest)
                   OutlinedButton.icon(
                     key: Key('weeklyOpen_$id'),
                     style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
                     onPressed: () => _showDetail(row),
                     icon: const Icon(Icons.event_note_outlined, size: 18),
                     label: const Text('中身を見る'),
+                  ),
+                if (row.state.hasRequest)
+                  FilledButton.tonalIcon(
+                    key: Key('weeklyApprove_$id'),
+                    style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                    onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                            builder: (_) => WeeklyApprovalDetailScreen(customerId: id))),
+                    icon: const Icon(Icons.fact_check_outlined, size: 18),
+                    label: Text(row.state.waitingApproval ? '承認する' : '承認を見る'),
                   ),
                 if (row.canResend)
                   TextButton.icon(
@@ -329,9 +347,21 @@ class _WeeklySubmissionPageState extends State<_WeeklySubmissionPage> {
                     ]),
                     Text(
                       '期日 ${weeklyDateTimeLabel(svc.deadline)}。'
-                      '期日を過ぎた入力も受け付けて「遅れ」と記録します。承認は次の段で足します。',
+                      '期日を過ぎた入力も受け付けて「遅れ」と記録します。承認は「承認の画面を開く」から。',
                       key: const Key('weeklyDeadline'),
                       style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        key: const Key('weeklyOpenApproval'),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),
+                        onPressed: () => Navigator.push(context,
+                            MaterialPageRoute<void>(builder: (_) => const WeeklyApprovalScreen())),
+                        icon: const Icon(Icons.fact_check_outlined, size: 18),
+                        label: const Text('承認の画面を開く'),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     _summary(rows),

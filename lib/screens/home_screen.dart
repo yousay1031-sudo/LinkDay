@@ -22,6 +22,7 @@ import '../services/line_service.dart';
 import '../services/pickup_confirm_service.dart';
 import '../services/weekly_submission_service.dart';
 import 'pickup_confirm_screen.dart';
+import 'weekly_approval_screen.dart';
 import 'weekly_submission_screen.dart';
 import 'daily_journal_screen.dart';
 import 'next_day_booking_screen.dart';
@@ -758,6 +759,16 @@ class _HomeScreenState extends State<HomeScreen> {
               builder: (context, _) => _buildWeeklyUnsubmitted(context, padding),
             ),
 
+            // 段3-B: 週の申請の承認待ち（いるときだけ）
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                WeeklySubmissionService.instance,
+                LineService.instance,
+                CustomerService.instance,
+              ]),
+              builder: (context, _) => _buildWeeklyPendingApproval(context, padding),
+            ),
+
             // グリッドメニュー
             // 入場スタガーは画面を開いた最初の 1 回だけ（StaggerScope の窓）。
             // 画面幅の変更・バッジ更新などの再ビルドでは再生しない
@@ -826,6 +837,44 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
                 const Icon(Icons.chevron_right, color: AppColors.error),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 週の申請（段3-B）: 「承認待ち N名」。押すと承認の画面。0 名なら出さない
+  Widget _buildWeeklyPendingApproval(BuildContext context, double padding) {
+    final svc = WeeklySubmissionService.instance;
+    final n = svc.weekKey == svc.targetWeekKey ? svc.pendingApprovalCount : 0;
+    if (n == 0) return const SizedBox.shrink();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(padding, 0, padding, 4),
+      child: Material(
+        color: AppColors.info.withValues(alpha: 0.06),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: AppColors.info.withValues(alpha: 0.4)),
+        ),
+        child: InkWell(
+          key: const Key('homeWeeklyPendingApproval'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => Navigator.push(context,
+              MaterialPageRoute<void>(builder: (_) => const WeeklyApprovalScreen())),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                const Icon(Icons.fact_check_outlined, size: 18, color: AppColors.info),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('来週の予定の申請 承認待ち $n名',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+                const Icon(Icons.chevron_right, color: AppColors.info),
               ]),
             ),
           ),
