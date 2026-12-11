@@ -276,6 +276,56 @@ async function runIsolated() {
 }
 
 /** 検証データの事業所で、来週の提出状況を作る（画面で見る用） */
+/**
+ * アプリの「承認」（WeeklyApprovalService._decideOne）と同じ書き方で、申請どおりにすべての日を承認する。
+ *  - 使う日: 予定が無ければ作る（利用曜日なら通常・違えば追加）。お休みなら利用に戻す。時刻の申請があれば入れる
+ *  - 使わない日: 利用の予定をお休みにする
+ *  - 予定の担当者は「保護者の申請（承認：職員名）」、承認の欄（決めた内容・状態）を書く
+ */
+async function approveLikeApp(fid, week, kid, staffName, at) {
+  const x = await sub(fid, week.weekKey, kid.id);
+  const c = kid.data();
+  const regular = c.regularDays ?? [];
+  const entriesCol = fcol(fid, 'scheduleEntries');
+  const mine = (await entriesCol.where('weekKey', '==', week.weekKey).where('customerId', '==', kid.id).get()).docs
+    .map((d) => d.data()).filter((e) => e.status !== 'cancelled');
+  const times = mine.length ? [mine[0].plannedStartTime ?? null, mine[0].plannedEndTime ?? null] : [null, null];
+  const stamp = {updatedAt: FieldValue.serverTimestamp(), updatedByStaffId: null,
+    updatedByStaffName: `保護者の申請（承認：${staffName}）`};
+  const days = {};
+  for (const d of x.days) {
+    const dec = d.use
+      ? {decision: 'approved', use: true, typeId: d.typeId ?? null, typeName: d.typeName ?? null, time: d.time ?? null, pickupTime: d.time ?? null}
+      : {decision: 'approved', use: false, typeId: null, typeName: null, time: null, pickupTime: null};
+    days[d.date] = dec;
+    const ref = entriesCol.doc(`${d.date}_${kid.id}`);
+    const cur = (await ref.get()).data();
+    const wd = ((new Date(`${d.date}T00:00:00Z`).getUTCDay() + 6) % 7) + 1;
+    const useStatus = regular.includes(wd) ? 'planned' : 'additional';
+    if (dec.use) {
+      if (!cur) {
+        await ref.set({
+          date: d.date, weekKey: week.weekKey, customerId: kid.id, customerName: c.name, status: useStatus,
+          plannedStartTime: times[0], plannedEndTime: times[1], transportLocationIndex: null, noPickup: false, note: null,
+          pickupTime: dec.pickupTime, pickupTimeSource: dec.pickupTime == null ? null : 'guardian',
+          ...stamp, createdAt: FieldValue.serverTimestamp(),
+        });
+      } else {
+        const up = {};
+        if (cur.status === 'cancelled') up.status = useStatus;
+        if (dec.pickupTime != null) Object.assign(up, {pickupTime: dec.pickupTime, pickupTimeSource: 'guardian'});
+        await ref.update({...up, ...stamp});
+      }
+    } else if (cur && cur.status !== 'cancelled') {
+      await ref.update({status: 'cancelled', ...stamp});
+    }
+  }
+  await fcol(fid, 'weeklySubmissions').doc(`${week.weekKey}_${kid.id}`).set({approval: {
+    revision: x.revision, days, previous: null, previousRevision: null, state: 'approved', complete: true, notify: false,
+    decidedAt: at, staffId: null, staffName,
+  }, updatedAt: FieldValue.serverTimestamp(), updatedByStaffId: null, updatedByStaffName: staffName}, {merge: true});
+}
+
 async function runApp() {
   const mem = await db.collection('memberships').get();
   const fid = mem.docs.map((d) => d.data().facilityId).find((f) => typeof f === 'string');
@@ -316,7 +366,7 @@ async function runApp() {
   const rd2 = s2.data().regularDays ?? [];
   const i2 = week.days.findIndex((_d, i) => !rd2.includes(i + 1)); // 契約していない曜日
   if (i1 < 0 || i2 < 0) throw new Error('来週の予定が見つかりません（seed を先に）');
-  const cap = Math.max(1, entries.filter((e) => e.date === week.days[i2] && e.status !== 'cancelled').length);
+  let cap = Math.max(1, entries.filter((e) => e.date === week.days[i2] && e.status !== 'cancelled').length);
   await sref.set({maxStudentsPerDay: cap}, {merge: true}); // その日をちょうど定員に → 足すと超える
   // 依頼（期日の 1 時間前）と、最後の再送（期日の 30 分前）
   const before = new Date(now.getTime() - 80 * 60000);
@@ -339,19 +389,28 @@ async function runApp() {
   await form({action: 'submit', idToken: 'verify:2', f: fid, w: week.weekKey, children: [
     {customerId: two.id, days: pattern([true, true, true, true, true, false])},
   ]}, new Date(now.getTime() - 50 * 60000));
-  // 職員がすべて承認した（アプリが書く形）→ そのあと 2 人目の保護者が出し直す → 「出し直し」
-  {
-    const x = await sub(fid, week.weekKey, two.id);
-    await fcol(fid, 'weeklySubmissions').doc(`${week.weekKey}_${two.id}`).set({approval: {
-      revision: x.revision,
-      days: Object.fromEntries(x.days.map((d) => [d.date, {decision: 'approved', use: d.use, typeId: null, typeName: null, time: null, pickupTime: null}])),
-      previous: null, previousRevision: null, state: 'approved', complete: true, notify: false,
-      decidedAt: new Date(now.getTime() - 45 * 60000), staffId: null, staffName: '検証の職員',
-    }}, {merge: true});
+  // 職員がすべて承認した（アプリの承認と同じ書き方: 予定に入れ・承認の欄を書く）
+  // → そのあと 2 人目の保護者が出し直す → 「出し直し」。前に承認して入れた予定は残る
+  await approveLikeApp(fid, week, two, '検証の職員', new Date(now.getTime() - 45 * 60000));
+  { // 承認で予定が増えたので、定員を数え直す（その日をちょうど定員に）
+    const n = (await fcol(fid, 'scheduleEntries').where('date', '==', week.days[i2]).get()).docs
+      .filter((d) => d.data().status !== 'cancelled').length;
+    cap = Math.max(1, n);
+    await sref.set({maxStudentsPerDay: cap}, {merge: true});
   }
   await form({action: 'submit', idToken: 'verify:3', f: fid, w: week.weekKey, children: [
     {customerId: two.id, days: pattern([false, true, false, true, false, true])},
   ]}, new Date(now.getTime() - 40 * 60000));
+  // 出し直しで「使わない」にした日のうち、前の承認で入れた予定が利用のまま残っている日（承認の画面で「休む」）
+  const restDays = [];
+  {
+    const x2 = await sub(fid, week.weekKey, two.id);
+    for (const d of x2.days) {
+      if (d.use || !x2.approval?.days?.[d.date]?.use) continue;
+      const e = (await fcol(fid, 'scheduleEntries').doc(`${d.date}_${two.id}`).get()).data();
+      if (e && e.status !== 'cancelled') restDays.push(d.date);
+    }
+  }
   await wk.sendWeekly(db, {
     facilityId: fid, settings, now: new Date(now.getTime() - 30 * 60000), accessToken: TOKEN, liffId: LIFF,
     kind: 'reminder', reminderNo: settings.weeklyReminders.length,
@@ -364,6 +423,7 @@ async function runApp() {
   const want = [
     [s1, (x) => x.status === 'submitted' && !x.late, '提出済み'],
     [two, (x) => x.status === 'submitted' && x.revision === 2 && x.approval?.revision === 1, '出し直し（承認のあと・2 回目）'],
+    [two, () => restDays.length > 0, `出し直し: 前に承認して入れた「利用」を「使わない」にした日（${restDays.join('・')}）→ 印は「休む」`],
     [s1, (x) => x.days?.[i1]?.time === '15:10', `職員が変更済み（${week.days[i1]}: 申請 15:10・予定は手で 13:00）`],
     [s2, (x) => x.days?.[i2]?.use === true, `契約していない曜日・定員を超える（${week.days[i2]}・定員 ${cap}名）`],
     [late, (x) => x.status === 'submitted' && x.late === true, '提出済み・遅れ'],
