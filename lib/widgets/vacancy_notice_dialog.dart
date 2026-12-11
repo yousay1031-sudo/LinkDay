@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/notification_log.dart';
 import '../services/settings_service.dart';
 import '../services/vacancy_notification_service.dart';
 import '../theme/app_theme.dart';
+import 'inquiry_details.dart';
 import 'unfocus_offscreen_text_field.dart';
 
 /// LINE ブランドカラー
@@ -383,7 +385,9 @@ class _VacancyNoticeDialogState extends State<VacancyNoticeDialog> {
                       fontSize: 13, fontWeight: FontWeight.w500)),
             ),
             Text(
-              '送信済み（${c.existingLog?.statusLabel ?? ''}）',
+              c.existingLog?.status == NotificationStatus.failed
+                  ? '前に送れませんでした（お電話で）'
+                  : 'この日はもう送ってあります',
               style: const TextStyle(fontSize: 11, color: AppColors.info),
             ),
           ],
@@ -506,15 +510,12 @@ class VacancySendResultDialog extends StatelessWidget {
                               Text(
                                 '${item.childName.isEmpty ? item.customerId : item.childName}'
                                 ' — ${_statusLabel(item)}',
+                                key: Key('vacancyResult_${item.customerId}'),
                                 style: const TextStyle(fontSize: 12),
                               ),
-                              if (item.error != null)
-                                Text(
-                                  item.error!,
-                                  style: const TextStyle(
-                                      fontSize: 10,
-                                      color: AppColors.onSurfaceVariant),
-                                ),
+                              if (!isOk && _detailOf(item) != null)
+                                InquiryDetails(_detailOf(item)!,
+                                    toggleKey: Key('vacancyResultDetail_${item.customerId}')),
                             ],
                           ),
                         ),
@@ -552,19 +553,12 @@ class VacancySendResultDialog extends StatelessWidget {
     );
   }
 
-  String _statusLabel(VacancySendResultItem item) {
-    switch (item.status.name) {
-      case 'sent':
-        return '送信成功';
-      case 'duplicate':
-        return '既に送信済み';
-      case 'invalidLineUserId':
-        return 'LINE ID が不正';
-      default:
-        return '送信失敗'
-            '${item.httpStatus != null ? '（HTTP ${item.httpStatus}）' : ''}';
-    }
-  }
+  /// 起きたことと次にすること（職員に分かる文。細かい番号は「くわしく」に）
+  String _statusLabel(VacancySendResultItem item) => VacancyResultText.headline(item.status,
+      httpStatus: item.httpStatus, error: item.error);
+
+  String? _detailOf(VacancySendResultItem item) =>
+      VacancyResultText.detail(httpStatus: item.httpStatus, error: item.error);
 }
 
 /// 連携コード表示ダイアログ（顧客編集画面から呼ぶ）

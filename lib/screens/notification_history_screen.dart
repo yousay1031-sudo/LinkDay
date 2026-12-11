@@ -253,22 +253,11 @@ class _LogTile extends StatelessWidget {
                   ],
                 ),
                 Text(
-                  '${log.statusLabel}'
-                  '${log.httpStatus != null ? '（HTTP ${log.httpStatus}）' : ''}'
-                  '${log.lineUserIdSuffix != null ? ' ・ U...${log.lineUserIdSuffix}' : ''}',
+                  VacancyResultText.headline(log.status,
+                      httpStatus: log.httpStatus, error: log.error),
+                  key: Key('historyResult_${log.id}'),
                   style: TextStyle(fontSize: 11, color: color),
                 ),
-                if (log.error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      log.error!,
-                      style: const TextStyle(
-                          fontSize: 10, color: AppColors.onSurfaceVariant),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
               ],
             ),
           ),
@@ -298,12 +287,13 @@ class _LogTile extends StatelessWidget {
               children: [
                 _row('対象日', log.dateKey),
                 _row('状態', log.statusLabel),
-                _row('送信時刻', '${log.sentAt}'),
-                if (log.httpStatus != null)
-                  _row('HTTPステータス', '${log.httpStatus}'),
+                _row('送った時刻', '${log.sentAt}'),
+                _row('起きたこと', VacancyResultText.headline(log.status,
+                    httpStatus: log.httpStatus, error: log.error)),
+                if (VacancyResultText.detail(httpStatus: log.httpStatus, error: log.error) case final d?)
+                  _row('問い合わせ用', d),
                 if (log.lineUserIdSuffix != null)
-                  _row('LINE ID', 'U...${log.lineUserIdSuffix}'),
-                if (log.error != null) _row('エラー', log.error!),
+                  _row('連携の番号（末尾）', 'U...${log.lineUserIdSuffix}'),
                 if (log.message != null) ...[
                   const Divider(height: 18),
                   const Text('送信した文面',

@@ -189,11 +189,11 @@ class VacancySendResult {
   bool get hasFatalError => fatalError != null;
 
   String get summaryLabel {
-    if (hasFatalError) return '送信できませんでした';
-    final parts = <String>['成功 $sentCount件'];
-    if (failedCount > 0) parts.add('失敗 $failedCount件');
-    if (duplicateCount > 0) parts.add('送信済み $duplicateCount件');
-    if (invalidCount > 0) parts.add('未連携・ID不正 $invalidCount件');
+    if (hasFatalError) return '送れませんでした';
+    final parts = <String>['送った $sentCount件'];
+    if (failedCount > 0) parts.add('送れなかった $failedCount件');
+    if (duplicateCount > 0) parts.add('前に送ってあった $duplicateCount件');
+    if (invalidCount > 0) parts.add('LINE の連携がなく送っていない $invalidCount件');
     if (quotaStopped) parts.add('月の通数の上限のため一部を送っていません');
     return parts.join(' / ');
   }
@@ -452,7 +452,7 @@ class VacancyNotificationService {
           customerId: c.customerId,
           childName: c.childName,
           status: NotificationStatus.invalidLineUserId,
-          error: 'LINE User ID の形式が不正です（U + 32桁英数字）。',
+          error: 'LINE の連携の記録が正しくありません（形式）。',
         ));
         continue;
       }

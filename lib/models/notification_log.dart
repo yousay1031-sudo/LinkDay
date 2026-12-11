@@ -117,13 +117,13 @@ class NotificationLog extends HiveObject {
   String get statusLabel {
     switch (status) {
       case NotificationStatus.sent:
-        return '成功';
+        return '送った';
       case NotificationStatus.failed:
-        return '失敗';
+        return '送れなかった';
       case NotificationStatus.duplicate:
-        return '送信済み（重複）';
+        return '前に送ってあった';
       case NotificationStatus.invalidLineUserId:
-        return 'ID不正';
+        return 'LINE の連携の問題で送っていない';
     }
   }
 
@@ -146,4 +146,46 @@ class NotificationLog extends HiveObject {
   String toString() =>
       'NotificationLog($childName, $dateKey, ${status.name}'
       '${httpStatus != null ? ', http=$httpStatus' : ''})';
+}
+
+/// 空き枠の通知の結果を、職員に分かる文にする（2026-12-11）。
+///
+/// [headline] は「起きたこと」と「次にすること」。[detail] は問い合わせのときに使う細かい情報
+/// （LINE の応答の番号・応答の中身）で、画面では「くわしく」を押したときだけ小さく出す。
+class VacancyResultText {
+  const VacancyResultText._();
+
+  static String headline(NotificationStatus status, {int? httpStatus, String? error}) {
+    final e = error ?? '';
+    switch (status) {
+      case NotificationStatus.sent:
+        return '送りました';
+      case NotificationStatus.duplicate:
+        return 'この日の知らせは前に送ってあります（同じ知らせは二度送りません）';
+      case NotificationStatus.invalidLineUserId:
+        if (e.contains('在籍')) return '在籍中の児童ではないため送っていません。児童の情報を確かめてください';
+        if (e.contains('未連携') || e.contains('連携されていません')) {
+          return 'LINE の連携がないため送っていません。保護者に LINE の連携をしてもらってください';
+        }
+        return 'LINE の連携が正しくありません。連携し直してください';
+      case NotificationStatus.failed:
+        if (e.contains('上限')) return 'LINE の月の通数の上限に達したため送っていません。お電話でご連絡ください';
+        final h = httpStatus ?? 0;
+        if (h == 429) return 'LINE が混み合っていて送れませんでした。時間をおいてもう一度お試しください';
+        if (h >= 400 && h < 500) {
+          return 'LINE に送れませんでした。保護者が施設の LINE をブロックしているか、連携が切れているかもしれません。'
+              'お電話でご連絡のうえ、必要なら連携し直してください';
+        }
+        return 'LINE に送れませんでした。時間をおいてもう一度お試しください';
+    }
+  }
+
+  /// 問い合わせ用の細かい情報（無ければ null）
+  static String? detail({int? httpStatus, String? error}) {
+    final parts = <String>[
+      if (httpStatus != null && httpStatus > 0) '応答の番号 $httpStatus',
+      if (error != null && error.trim().isNotEmpty) error.trim(),
+    ];
+    return parts.isEmpty ? null : parts.join(' ・ ');
+  }
 }
