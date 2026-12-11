@@ -57,55 +57,136 @@
   }
 
   // ── 入力の画面 ──
+  //
+  // 値が変わっても画面全体は作り直さない（2026-12-11）。前は変わるたびに全体を作り直していて、
+  // スマホで時刻を選ぶ画面が選んでいる途中で閉じていた。
+  //  - 時と分の一覧: 中身を覚えるだけ（何も作り直さない）
+  //  - 使う／使わない・時間割の一覧: 出す欄が変わるときだけ、その日の行だけを作り直し、
+  //    押した（選んだ）ところに選択を戻す
+  //  - 「先週と同じにする」: その児童の分だけ作り直す
+
+  const dayOf = (customerId, date) =>
+    state.children.find((s) => s.customerId === customerId).days.find((d) => d.date === date);
+
+  /** その日の行だけを作り直す（focusKey の欄に選択を戻す） */
+  function refreshDay(child, date, focusKey) {
+    const old = document.querySelector(
+      `.day[data-c="${CSS.escape(child.customerId)}"][data-d="${CSS.escape(date)}"]`
+    );
+    if (!old) return;
+    const row = dayRow(child, dayOf(child.customerId, date));
+    old.replaceWith(row);
+    if (focusKey) {
+      const f = row.querySelector(`[data-k="${focusKey}"]`);
+      if (f) f.focus({preventScroll: true});
+    }
+  }
 
   function dayRow(child, d) {
     const label = load.week.days.find((x) => x.date === d.date).label;
-    const set = (patch) => {
+    const update = (patch) => {
       state = F.setDay(state, child.customerId, d.date, patch);
-      renderForm();
     };
     const seg = el('div', {class: 'seg', role: 'group', 'aria-label': `${label} の利用`}, [
       el('button', {
         type: 'button',
         class: d.use === true ? 'on' : '',
         'aria-pressed': String(d.use === true),
+        'data-k': 'use',
         text: '使う',
-        onclick: () => set({use: true, mode: d.mode === 'none' && child.types.length > 0 ? 'type' : d.mode}),
+        onclick: () => {
+          const cur = dayOf(child.customerId, d.date);
+          if (cur.use === true) return;
+          update({use: true, mode: cur.mode === 'none' && child.types.length > 0 ? 'type' : cur.mode});
+          refreshDay(child, d.date, 'use');
+        },
       }),
       el('button', {
         type: 'button',
         class: d.use === false ? 'on off' : '',
         'aria-pressed': String(d.use === false),
+        'data-k': 'rest',
         text: '使わない',
-        onclick: () => set({use: false}),
+        onclick: () => {
+          if (dayOf(child.customerId, d.date).use === false) return;
+          update({use: false});
+          refreshDay(child, d.date, 'rest');
+        },
       }),
     ]);
     const detail = el('div', {class: 'detail'});
     if (d.use === true) {
-      const sel = el('select', {'aria-label': `${label} の時間割`});
-      const opt = (value, text) => {
-        const o = el('option', {value, text});
-        return o;
-      };
+      const sel = el('select', {'aria-label': `${label} の時間割`, 'data-k': 'mode'});
+      const opt = (value, text) => el('option', {value, text});
       if (child.types.length > 0) sel.appendChild(opt('', '時間割を選ぶ'));
       for (const t of child.types) sel.appendChild(opt(`type:${t.id}`, F.typeLabel(t)));
-      sel.appendChild(opt('time', 'お迎えの時刻を入れる'));
+      sel.appendChild(opt('time', 'お迎えの時刻を選ぶ'));
       sel.appendChild(opt('none', 'わからない（施設にお任せ）'));
       sel.value = d.mode === 'type' ? (d.typeId ? `type:${d.typeId}` : '') : d.mode;
       sel.addEventListener('change', () => {
+        const before = dayOf(child.customerId, d.date).mode;
         const v = sel.value;
-        if (v.startsWith('type:')) set({mode: 'type', typeId: v.slice(5)});
-        else if (v === '') set({mode: 'type', typeId: null});
-        else set({mode: v});
+        if (v.startsWith('type:')) update({mode: 'type', typeId: v.slice(5)});
+        else if (v === '') update({mode: 'type', typeId: null});
+        else update({mode: v});
+        // 時刻の欄を出す・消すときだけ、その日の行を作り直す
+        if ((before === 'time') !== (v === 'time')) refreshDay(child, d.date, 'mode');
       });
       detail.appendChild(sel);
-      if (d.mode === 'time') {
-        const t = el('input', {type: 'time', value: d.time || '', 'aria-label': `${label} のお迎えの時刻`});
-        t.addEventListener('change', () => set({time: t.value}));
-        detail.appendChild(t);
-      }
+      if (d.mode === 'time') detail.appendChild(timePicker(label, d, update));
     }
-    return el('div', {class: 'day'}, [el('div', {class: 'dlabel', text: label}), seg, detail]);
+    return el('div', {class: 'day', 'data-c': child.customerId, 'data-d': d.date}, [
+      el('div', {class: 'dlabel', text: label}),
+      seg,
+      detail,
+    ]);
+  }
+
+  /** お迎えの時刻: 「時」と「分」の一覧（選んでも何も作り直さない） */
+  function timePicker(label, d, update) {
+    const cur = F.splitTime(d.time);
+    const mk = (key, aria, first, values, value) => {
+      const s = el('select', {class: 'hm', 'aria-label': aria, 'data-k': key});
+      s.appendChild(el('option', {value: '', text: first}));
+      for (const v of values) s.appendChild(el('option', {value: v, text: String(Number(v))}));
+      s.value = value;
+      return s;
+    };
+    const h = mk('hour', `${label} のお迎えの時`, '--', F.hourOptions(d.time), cur.h);
+    const m = mk('minute', `${label} のお迎えの分`, '--', F.minuteOptions(d.time), cur.m);
+    // 分の一覧は「0」「5」ではなく「00」「05」と出す
+    for (const o of m.options) if (o.value) o.textContent = o.value;
+    const onChange = () => update({time: F.joinTime(h.value, m.value)});
+    h.addEventListener('change', onChange);
+    m.addEventListener('change', onChange);
+    return el('div', {class: 'hmbox', role: 'group', 'aria-label': `${label} のお迎えの時刻`}, [
+      el('span', {class: 'hmlabel', text: 'お迎え'}),
+      h,
+      el('span', {text: '時'}),
+      m,
+      el('span', {text: '分'}),
+    ]);
+  }
+
+  function childSection(c, s) {
+    const head = el('div', {class: 'chead'}, [
+      el('h2', {text: `${c.name}さん`}),
+      c.submitted
+        ? el('span', {class: 'badge', text: c.late ? '提出済み（遅れ）' : '提出済み'})
+        : null,
+      el('button', {
+        type: 'button',
+        class: 'link',
+        text: '先週と同じにする',
+        onclick: (ev) => {
+          state = F.applyLastWeek(state, load, c.customerId);
+          const sec = ev.currentTarget.closest('section.child');
+          const next = childSection(c, state.children.find((x) => x.customerId === c.customerId));
+          sec.replaceWith(next);
+        },
+      }),
+    ]);
+    return el('section', {class: 'child', 'data-c': c.customerId}, [head, ...s.days.map((d) => dayRow(c, d))]);
   }
 
   function renderForm() {
@@ -113,22 +194,7 @@
     list.textContent = '';
     for (const s of state.children) {
       const c = load.children.find((x) => x.customerId === s.customerId);
-      const head = el('div', {class: 'chead'}, [
-        el('h2', {text: `${c.name}さん`}),
-        c.submitted
-          ? el('span', {class: 'badge', text: c.late ? '提出済み（遅れ）' : '提出済み'})
-          : null,
-        el('button', {
-          type: 'button',
-          class: 'link',
-          text: '先週と同じにする',
-          onclick: () => {
-            state = F.applyLastWeek(state, load, c.customerId);
-            renderForm();
-          },
-        }),
-      ]);
-      list.appendChild(el('section', {class: 'child'}, [head, ...s.days.map((d) => dayRow(c, d))]));
+      list.appendChild(childSection(c, s));
     }
     $('formErrors').textContent = '';
   }
@@ -210,6 +276,7 @@
         $('formErrors').textContent = errors.slice(0, 5).join('\n') + (errors.length > 5 ? `\nほか ${errors.length - 5} 件` : '');
         return;
       }
+      $('formErrors').textContent = '';
       renderReview();
       show('review');
     });

@@ -58,7 +58,7 @@ test('未選択の日・型を選んでいない日・時刻の無い日があ�
   const e2 = F.validate(s, l);
   assert.equal(e2.length, 2);
   assert.match(e2[0], /時間割を選んでください/);
-  assert.match(e2[1], /時刻を入れてください/);
+  assert.match(e2[1], /お迎えの時刻（時と分）を選んでください/);
 });
 
 test('「先週と同じ」で一度に入る（全員・1 人だけ）', () => {
@@ -115,4 +115,45 @@ test('見直しの表の文', () => {
   ]);
   assert.equal(sum[1].rows[0].text, '使う（時間割は施設にお任せ）');
   assert.equal(F.typeLabel(types[1]), '6時間');
+});
+
+test('お迎えの時刻は「時」と「分」の一覧（時は 11〜18、分は 5 分きざみ）', () => {
+  assert.deepEqual(F.hourOptions(null), ['11', '12', '13', '14', '15', '16', '17', '18']);
+  assert.equal(F.minuteOptions(null).length, 12);
+  assert.equal(F.minuteOptions(null)[1], '05');
+  assert.equal(F.minuteOptions(null)[11], '55');
+  assert.deepEqual(F.splitTime('15:30'), {h: '15', m: '30'});
+  assert.deepEqual(F.splitTime('9:05'), {h: '09', m: '05'});
+  assert.deepEqual(F.splitTime(null), {h: '', m: ''});
+  assert.equal(F.joinTime('15', '30'), '15:30');
+  assert.equal(F.joinTime('', ''), null);
+});
+
+test('時だけ・分だけ選んだ途中では送れない（両方そろえば送れる）', () => {
+  const l = load();
+  let s = F.applyLastWeek(F.initialState(l), l);
+  s = F.setDay(s, 'kid-a', DAYS[1], {use: true, mode: 'time', time: F.joinTime('15', '')});
+  assert.deepEqual(F.splitTime(s.children[0].days[1].time), {h: '15', m: ''});
+  let e = F.validate(s, l);
+  assert.equal(e.length, 1);
+  assert.match(e[0], /12\/15（火）: お迎えの時刻（時と分）を選んでください/);
+  s = F.setDay(s, 'kid-a', DAYS[1], {time: F.joinTime('', '40')});
+  assert.equal(F.validate(s, l).length, 1);
+  s = F.setDay(s, 'kid-a', DAYS[1], {time: F.joinTime('16', '40')});
+  assert.deepEqual(F.validate(s, l), []);
+  assert.deepEqual(F.toPayload(s, l, 'f', 't').children[0].days[1], {date: DAYS[1], use: true, typeId: null, time: '16:40'});
+});
+
+test('5 分きざみでない・範囲の外の保存済みの時刻は、一覧に足してそのまま残す', () => {
+  const l = load();
+  l.children[0].days = DAYS.map((date, i) => ({date, use: true, typeId: null, time: i === 0 ? '14:42' : i === 1 ? '10:30' : '19:05'}));
+  const s = F.initialState(l);
+  assert.equal(s.children[0].days[0].time, '14:42');
+  assert.ok(F.minuteOptions('14:42').includes('42'));
+  assert.deepEqual(F.minuteOptions('14:42').slice(8, 10), ['40', '42']);
+  assert.equal(F.hourOptions('10:30')[0], '10');
+  assert.equal(F.hourOptions('19:05').at(-1), '19');
+  assert.deepEqual(F.validate(s, l), []);
+  const p = F.toPayload(s, l, 'f', 't');
+  assert.deepEqual(p.children[0].days.slice(0, 3).map((d) => d.time), ['14:42', '10:30', '19:05']);
 });

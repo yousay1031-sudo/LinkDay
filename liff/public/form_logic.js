@@ -4,6 +4,9 @@
  *    mode（'type' 下校の型 / 'time' 時刻 / 'none' わからない）
  *  - 「先週と同じ」: 先週の内容を一度に入れる
  *  - 送る前の確かめと、送る形（Function の parseDays と同じ決まり）
+ *  - お迎えの時刻は「時」と「分」を一覧から選ぶ（時は 11〜18 時、分は 5 分きざみ。2026-12-11）。
+ *    選んでいる途中（時だけ・分だけ）は "15:" / ":30" の形で持ち、送る前の確かめで止める。
+ *    すでに保存されている 5 分きざみでない時刻・範囲の外の時刻は、一覧に足して、そのまま残す
  * 名前などは画面で textContent として出す（HTML として読まない）。
  */
 (function (root, factory) {
@@ -19,6 +22,36 @@
     const m = TIME_RE.exec(v.trim());
     return m ? `${m[1].padStart(2, '0')}:${m[2]}` : null;
   };
+
+  /** 時の一覧（お迎えのありうる範囲）と、分の一覧（5 分きざみ） */
+  const HOURS = [11, 12, 13, 14, 15, 16, 17, 18].map((h) => String(h).padStart(2, '0'));
+  const MINUTES = Array.from({length: 12}, (_, i) => String(i * 5).padStart(2, '0'));
+  const PART_RE = /^(\d{1,2})?:(\d{2})?$/;
+
+  /** 時刻（途中のものを含む）を時と分に分ける。分からなければ空 */
+  function splitTime(v) {
+    const full = normTime(v);
+    if (full) return {h: full.slice(0, 2), m: full.slice(3)};
+    const m = typeof v === 'string' ? PART_RE.exec(v.trim()) : null;
+    if (!m) return {h: '', m: ''};
+    const h = m[1] !== undefined && Number(m[1]) <= 23 ? m[1].padStart(2, '0') : '';
+    const mm = m[2] !== undefined && Number(m[2]) <= 59 ? m[2] : '';
+    return {h, m: mm};
+  }
+
+  /** 時と分から時刻を作る（どちらかが空なら途中の形） */
+  function joinTime(h, m) {
+    if (!h && !m) return null;
+    return `${h || ''}:${m || ''}`;
+  }
+
+  /** 一覧に今の値が無ければ足す（5 分きざみでない・範囲の外の、保存されている時刻を壊さない） */
+  function withCurrent(list, cur) {
+    if (!cur || list.includes(cur)) return list.slice();
+    return list.concat([cur]).sort();
+  }
+  const hourOptions = (time) => withCurrent(HOURS, splitTime(time).h);
+  const minuteOptions = (time) => withCurrent(MINUTES, splitTime(time).m);
 
   function dayFrom(src, date, types) {
     if (!src || typeof src.use !== 'boolean') {
@@ -97,7 +130,7 @@
         else if (d.use && d.mode === 'type' && !d.typeId)
           errors.push(`${name}さん ${label(d.date)}: 時間割を選んでください`);
         else if (d.use && d.mode === 'time' && !normTime(d.time || ''))
-          errors.push(`${name}さん ${label(d.date)}: お迎えの時刻を入れてください`);
+          errors.push(`${name}さん ${label(d.date)}: お迎えの時刻（時と分）を選んでください`);
       }
     }
     return errors;
@@ -155,5 +188,21 @@
   /** 下校の型の選択肢の文 */
   const typeLabel = (t) => (t.dismissal ? `${t.name}（下校 ${t.dismissal}）` : t.name);
 
-  return {initialState, applyLastWeek, setDay, validate, toPayload, summary, describeDay, typeLabel, normTime};
+  return {
+    initialState,
+    applyLastWeek,
+    setDay,
+    validate,
+    toPayload,
+    summary,
+    describeDay,
+    typeLabel,
+    normTime,
+    splitTime,
+    joinTime,
+    hourOptions,
+    minuteOptions,
+    HOURS,
+    MINUTES,
+  };
 });
