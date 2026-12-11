@@ -427,7 +427,7 @@ async function runApp() {
     [s1, (x) => x.days?.[i1]?.time === '15:10', `職員が変更済み（${week.days[i1]}: 申請 15:10・予定は手で 13:00）`],
     [s2, (x) => x.days?.[i2]?.use === true, `契約していない曜日・定員を超える（${week.days[i2]}・定員 ${cap}名）`],
     [late, (x) => x.status === 'submitted' && x.late === true, '提出済み・遅れ'],
-    [wait1, (x) => x.status === 'not_submitted' && x.noticeCount === 2, '未提出（期日を過ぎた・知らせ 2 回）'],
+    [wait1, (x) => x.status === 'not_submitted' && x.noticeCount >= 2, '未提出（期日を過ぎた・依頼と再送。知らせの回数は保護者ごとに数える）'],
     [blocked, (x) => x.status === 'not_linked', 'LINE 未連携（ブロック中）'],
   ];
   for (const [c, ok, label] of want) {
