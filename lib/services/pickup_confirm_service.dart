@@ -190,10 +190,14 @@ class PickupConfirmService extends ChangeNotifier {
       final linked = LineService.instance.statusOf(id)?.linked ?? false;
       final state = rec?.state ??
           (linked ? PickupConfirmState.beforeSend : PickupConfirmState.notLinked);
-      final entry = planned[id];
       String? plannedTime;
-      if (rec == null && entry != null && !entry.noPickup) {
-        plannedTime = ws.pickupTimeFor(id, entry, day).time;
+      if (rec == null) {
+        final entry = planned[id];
+        if (entry != null && !entry.noPickup) plannedTime = ws.pickupTimeFor(id, entry, day).time;
+      } else if (rec.state == PickupConfirmState.cancelled && rec.pickupTime == null && !rec.noPickup) {
+        // 送る前に中止した（電話で中止など）: 中止の前の予定の時刻を見せる（予定はお休みになっているが時刻は残る）
+        final entry = ws.getAllEntriesForDate(day).where((e) => e.customerId == id).firstOrNull;
+        if (entry != null && !entry.noPickup) plannedTime = ws.pickupTimeFor(id, entry, day).time;
       }
       out.add(PickupConfirmRow(
         customerId: id,

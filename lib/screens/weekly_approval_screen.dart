@@ -55,6 +55,16 @@ Widget _chip(String text, Color c, {Key? key, bool strong = false}) => Container
       child: Text(text, style: TextStyle(color: c, fontWeight: FontWeight.w700, fontSize: 13)),
     );
 
+/// 承認のボタン: 押せるときは濃い橙の塗りに白い字、押せないときは灰色の塗りに灰色の字
+final ButtonStyle _approveStyle = ButtonStyle(
+  minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+  backgroundColor: WidgetStateProperty.resolveWith(
+      (s) => s.contains(WidgetState.disabled) ? AppColors.divider : AppColors.primaryDark),
+  foregroundColor: WidgetStateProperty.resolveWith(
+      (s) => s.contains(WidgetState.disabled) ? AppColors.onSurfaceVariant : Colors.white),
+  textStyle: const WidgetStatePropertyAll(TextStyle(fontWeight: FontWeight.w700)),
+);
+
 void _snack(BuildContext context, ApprovalOutcome r, {String? lead}) {
   final parts = <String>[
     lead ?? (r.decidedDays > 0 ? '${r.decidedDays}日分を決めて、予定に入れました' : '決める日はありませんでした'),
@@ -241,7 +251,7 @@ class _ApprovalListPageState extends State<_ApprovalListPage> {
                           key: const Key('approvalPendingCount')),
                       FilledButton.icon(
                         key: const Key('approvalBulk'),
-                        style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                        style: _approveStyle,
                         onPressed: _busy || bulk == 0 ? null : () => _bulk(list),
                         icon: const Icon(Icons.done_all, size: 18),
                         label: Text('注意の無い日をまとめて承認（$bulk日）'),
@@ -380,11 +390,19 @@ class _ApprovalDetailPageState extends State<_ApprovalDetailPage> {
           if (d.request != null) ...[
             const SizedBox(height: 4),
             Wrap(spacing: 8, runSpacing: 4, children: [
-              FilledButton.tonal(
+              // 押せるときは濃い色の塗り、押せないとき（処理中・すでに申請どおり）は灰色（見分けがつくように）
+              FilledButton.icon(
                 key: Key('approvalApprove_$k'),
-                style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
-                onPressed: _busy ? null : () => _decide(v, d, d.proposed!),
-                child: Text(d.decided == null ? '承認' : '申請どおりに決め直す'),
+                style: _approveStyle,
+                icon: const Icon(Icons.check, size: 18),
+                onPressed: _busy || (d.decided != null && d.decided == d.proposed)
+                    ? null
+                    : () => _decide(v, d, d.proposed!),
+                label: Text(d.decided == null
+                    ? '承認'
+                    : d.decided == d.proposed
+                        ? '申請どおりに決めました'
+                        : '申請どおりに決め直す'),
               ),
               OutlinedButton(
                 key: Key('approvalModify_$k'),
@@ -460,7 +478,7 @@ class _ApprovalDetailPageState extends State<_ApprovalDetailPage> {
                           Wrap(spacing: 8, runSpacing: 8, children: [
                             FilledButton.icon(
                               key: const Key('approvalChildBulk'),
-                              style: FilledButton.styleFrom(minimumSize: const Size(48, 48)),
+                              style: _approveStyle,
                               onPressed: _busy || v.bulkCount == 0
                                   ? null
                                   : () => _run(() => WeeklyApprovalService.instance.approveClean([v])),

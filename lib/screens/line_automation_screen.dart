@@ -253,7 +253,7 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('自動送信を使う'),
                       subtitle: const Text(
-                          '使うと、下の時刻に Functions が送ります。止めると何も送りません。'
+                          '使うと、下の時刻にこのアプリが LINE で自動で送ります（パソコンを開いていなくても送られます）。止めると何も送りません。'
                           '送るのは、下で「使う」にした週の依頼と当日の確認だけです。',
                           style: TextStyle(fontSize: 12)),
                       value: _s.enabled,

@@ -89,7 +89,7 @@ class _PickupConfirmPageState extends State<_PickupConfirmPage> {
 
   String _details(PickupConfirmRow row) {
     final r = row.record;
-    final parts = <String>['お迎え ${row.pickupLabel}'];
+    final parts = <String>[row.pickupText];
     if (r?.firstSentAt != null) {
       parts.add('送った ${_hm.format(r!.firstSentAt!)}');
       if (r.sendCount >= 2 && r.lastSentAt != null) parts.add('再送 ${_hm.format(r.lastSentAt!)}');

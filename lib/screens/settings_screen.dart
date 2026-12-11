@@ -1583,7 +1583,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             leading: Icon(Icons.storage, size: 20),
             title: Text('データストレージ'),
             // 業務データは Firestore（事業所で共有。ステップ1で移行）
-            trailing: Text('Firestore（事業所で共有）',
+            trailing: Text('インターネット上（事業所で共有）',
                 style: TextStyle(color: AppColors.onSurfaceVariant)),
           ),
           Divider(height: 1),

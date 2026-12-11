@@ -109,11 +109,11 @@ void main() {
     await VacancyNotificationService.instance.init(remoteEnabled: false);
     SlotService.instance.remoteEnabled = false;
     AppMotion.debugDisableLooping = true;
-    for (final id in ['k-sent', 'k-yes', 'k-cancel', 'k-wait', 'k-before', 'k-none', 'k-resent', 'k-two']) {
+    for (final id in ['k-sent', 'k-yes', 'k-cancel', 'k-wait', 'k-before', 'k-none', 'k-resent', 'k-two', 'k-phone']) {
       await CustomerService.instance.addCustomer(_kid(id));
     }
     await CustomerService.instance.addCustomer(_kid('k-legacy', lineUserId: 'U${'4' * 32}'));
-    for (final id in ['k-sent', 'k-yes', 'k-cancel', 'k-wait', 'k-before', 'k-resent']) {
+    for (final id in ['k-sent', 'k-yes', 'k-cancel', 'k-wait', 'k-before', 'k-resent', 'k-phone']) {
       await _status(id, [(_c1, false)]);
     }
     await _status('k-two', [(_c1, false), (_c2, false)]);
@@ -269,6 +269,52 @@ void main() {
       final again = svc.rows().firstWhere((r) => r.customerId == 'k-sent');
       expect(again.state.canCancelByPhone, isFalse);
       expect(again.state.canMarkPhoneOk, isFalse);
+    });
+
+    test('中止（電話・LINE）のあとも、中止の前のお迎えの時刻を「〜の予定でした」で見せる', () async {
+      final svc = PickupConfirmService.instance;
+      final ws = WeeklyScheduleService.instance;
+      final day = svc.today;
+      // 送る前の児童（記録なし）。予定のお迎えは 15:20
+      await ws.getOrCreateSchedule(DateTime(day.year, day.month, day.day - (day.weekday - 1)),
+          CustomerService.instance.getAllCustomers());
+      await ws.setPickupTime(day, 'k-phone', '15:20');
+      await ws.setPickupTime(day, 'k-cancel', '14:50');
+      await _settle();
+      var row = svc.rows().firstWhere((r) => r.customerId == 'k-phone');
+      expect(row.pickupText, 'お迎え 15:20（予定）');
+      await svc.cancelByPhone(row);
+      await _settle();
+      expect(ws.getEntriesForDate(day).any((e) => e.customerId == 'k-phone'), isFalse, reason: '予定はお休み');
+      row = svc.rows().firstWhere((r) => r.customerId == 'k-phone');
+      expect(row.state, PickupConfirmState.cancelled);
+      expect(row.pickupText, 'お迎え 15:20 の予定でした', reason: '電話で中止（送る前）でも時刻を残す');
+      // 送ったあとに電話で中止: 送った時刻（前のテストで中止済みでなければここで中止する）
+      final sentRow = svc.rows().firstWhere((r) => r.customerId == 'k-sent');
+      if (sentRow.state.canCancelByPhone) {
+        await svc.cancelByPhone(sentRow);
+        await _settle();
+      }
+      expect(svc.rows().firstWhere((r) => r.customerId == 'k-sent').pickupText, 'お迎え 14:40 の予定でした');
+      // LINE で中止: 同じ見せ方（記録に時刻が無ければ予定の時刻）
+      expect(svc.rows().firstWhere((r) => r.customerId == 'k-cancel').pickupText, 'お迎え 14:50 の予定でした');
+      PickupConfirmRow line(Map<String, Object?> extra) => PickupConfirmRow(
+            customerId: 'x',
+            name: '架空 x',
+            state: PickupConfirmState.cancelled,
+            record: PickupConfirmation.fromFirestore('x', {
+              'date': _today,
+              'customerId': 'x',
+              'status': 'cancelled',
+              'cancelSource': 'line',
+              'sendCount': 1,
+              ...extra,
+            }, readTime: (v) => v is DateTime ? v : null),
+          );
+      expect(line({'pickupTime': '16:00', 'firstSentAt': DateTime.now()}).pickupText, 'お迎え 16:00 の予定でした');
+      expect(line({'noPickup': true, 'firstSentAt': DateTime.now()}).pickupText, 'お迎えなしの予定でした');
+      expect(line({'firstSentAt': DateTime.now()}).pickupText, 'お迎えの時刻は決まっていませんでした');
+      expect(svc.rows().firstWhere((r) => r.customerId == 'k-yes').pickupText, 'お迎え 15:00', reason: '中止でなければ今まで通り');
     });
 
     test('当日の確認を送る保護者を選ぶ（担当者の記録付き）', () async {

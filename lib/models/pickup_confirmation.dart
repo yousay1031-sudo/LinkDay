@@ -214,4 +214,14 @@ class PickupConfirmRow {
     }
     return plannedPickupTime == null ? '時刻なし' : '${plannedPickupTime!}（予定）';
   }
+
+  /// 一覧に出すお迎えの説明。中止（LINE・電話）は、中止の前の時刻を「〜の予定でした」で残す
+  String get pickupText {
+    if (state != PickupConfirmState.cancelled) return 'お迎え $pickupLabel';
+    final r = record;
+    final sent = r != null && (r.firstSentAt != null || r.pickupTime != null || r.noPickup);
+    if (sent && r.noPickup) return 'お迎えなしの予定でした';
+    final t = sent && r.pickupTime != null ? r.pickupTime : plannedPickupTime;
+    return t == null ? 'お迎えの時刻は決まっていませんでした' : 'お迎え $t の予定でした';
+  }
 }

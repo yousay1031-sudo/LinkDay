@@ -368,6 +368,13 @@ void main() {
       expect(_day(v, _mon).changedSincePrevious, isFalse);
       expect(_day(v, _tue).decided, isNull);
       expect(_entry(_tue, 'a')!.status, ScheduleStatus.additional, reason: '新しい承認まで前の予定のまま');
+      // 前に承認して入れた「利用」を「使わない」にされた日: 今の予定は利用・印は「休む」
+      expect(_day(v, _tue).currentText, startsWith('利用'));
+      expect(_day(v, _tue).change, ApprovalChange.rest);
+      expect(_day(v, _tue).change.label, '休む');
+      // 前の承認で「使わない」だった水を「使う」に: 今の予定はお休み・印は「足す」
+      expect(_day(v, _wed).currentText, isNot(startsWith('利用')));
+      expect(_day(v, _wed).change, ApprovalChange.add);
       expect(_day(v, _tue).warnings, isNot(contains(ApprovalWarning.staffChanged)),
           reason: '前の承認で入れた予定は職員の変更ではない');
       // 新しく承認すると、前の承認を previous に残す
@@ -515,11 +522,24 @@ void main() {
         expect(t.widget<Text>(find.byKey(const Key('approvalCurrent_2026-12-14'))).data, '利用（お迎え 13:00）');
         expect(text(t, const Key('approvalChange_2026-12-15')), '足す');
         checkTapTargets(t, find.byType(WeeklyApprovalDetailScreen));
+        // 承認のボタンは押せる見た目（濃い塗りに白い字）。押せないときは灰色
+        ButtonStyle? styleOf(String k) => t.widget<ButtonStyleButton>(find.byKey(Key(k))).style;
+        Color? bg(String k, Set<WidgetState> st) => styleOf(k)!.backgroundColor!.resolve(st);
+        final approve = t.widget<ButtonStyleButton>(find.byKey(const Key('approvalApprove_2026-12-15')));
+        expect(approve.onPressed, isNotNull);
+        expect(bg('approvalApprove_2026-12-15', {}), AppColors.primaryDark);
+        expect(styleOf('approvalApprove_2026-12-15')!.foregroundColor!.resolve({}), Colors.white);
+        expect(bg('approvalApprove_2026-12-15', {WidgetState.disabled}), AppColors.divider);
         // 火を承認
         await t.tap(find.byKey(const Key('approvalApprove_2026-12-15')));
         await t.runAsync(() => _settle(200));
         await _ms(t, 600);
         expect(find.byKey(const Key('approvalDecided_2026-12-15')), findsOneWidget);
+        // 申請どおりに決めたあとは、同じ承認は押せない（灰色）
+        final done = t.widget<ButtonStyleButton>(find.byKey(const Key('approvalApprove_2026-12-15')));
+        expect(done.onPressed, isNull);
+        expect(find.descendant(of: find.byKey(const Key('approvalApprove_2026-12-15')), matching: find.text('申請どおりに決めました')),
+            findsOneWidget);
         await t.pageBack();
         await _ms(t, 600);
 
