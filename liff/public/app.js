@@ -121,7 +121,7 @@
         el('button', {
           type: 'button',
           class: 'link',
-          text: '先週と同じ',
+          text: '先週と同じにする',
           onclick: () => {
             state = F.applyLastWeek(state, load, c.customerId);
             renderForm();
@@ -157,7 +157,7 @@
       return;
     }
     $('doneText').textContent = r.late
-      ? '受け付けました。期日を過ぎていたため「遅れ」として施設に届きます。'
+      ? '受け付けました。期日のあとに届いたものとして施設に伝わります。施設で確かめてから予定に入ります。'
       : '受け付けました。施設で確かめてから予定に入ります。';
     // 出し直したあとの表示のため、提出済みにしておく
     for (const c of load.children) {
@@ -193,6 +193,8 @@
     $('weekRange').textContent = `${first}〜${last}`;
     $('deadline').textContent = `期日: ${load.deadlineLabel}`;
     $('late').hidden = !load.late;
+    // 「全員」が施設の全員と読まれないように、きょうだいがいるときだけ・「きょうだい全員」と書く
+    $('allLastWeek').hidden = load.children.length < 2;
     renderForm();
     show('form');
   }

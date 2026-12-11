@@ -25,9 +25,10 @@
     <div id="form" class="view" hidden>
       <p><strong id="weekRange"></strong></p>
       <p id="deadline"></p>
-      <p id="late" class="warn" hidden>期日を過ぎています。受け付けますが「遅れ」として施設に届きます。</p>
-      <p class="hint">日ごとに「使う」「使わない」を選び、使う日は時間割（または、お迎えの時刻）を選んでください。</p>
-      <button id="allLastWeek" type="button" class="secondary">全員を先週と同じにする</button>
+      <p id="late" class="warn" hidden>期日を過ぎています。送ることはできますが、期日のあとに届いたものとして施設に伝わります。</p>
+      <p class="hint">日ごとに「使う」「使わない」を選んでください。使う日は、その日の時間割（何時間目まで授業があるか）か、お迎えの時刻を選んでください。</p>
+      <!-- きょうだいがいるときだけ出す（児童が 1 人なら、名前の右の「先週と同じにする」だけ） -->
+      <button id="allLastWeek" type="button" class="secondary" hidden>きょうだい全員を先週と同じにする</button>
       <div id="children"></div>
       <p id="formErrors" class="error" role="alert"></p>
       <button id="toReview" type="button" class="primary">見直す</button>
@@ -38,7 +39,7 @@
       <div id="reviewList"></div>
       <p id="reviewErrors" class="error" role="alert"></p>
       <button id="send" type="button" class="primary">この内容で送る</button>
-      <button id="back" type="button" class="secondary">直す</button>
+      <button id="back" type="button" class="secondary">入力に戻って直す</button>
     </div>
 
     <div id="done" class="view" hidden>

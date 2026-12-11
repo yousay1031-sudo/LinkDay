@@ -97,7 +97,7 @@
         else if (d.use && d.mode === 'type' && !d.typeId)
           errors.push(`${name}さん ${label(d.date)}: 時間割を選んでください`);
         else if (d.use && d.mode === 'time' && !normTime(d.time || ''))
-          errors.push(`${name}さん ${label(d.date)}: 時刻を入れてください`);
+          errors.push(`${name}さん ${label(d.date)}: お迎えの時刻を入れてください`);
       }
     }
     return errors;
