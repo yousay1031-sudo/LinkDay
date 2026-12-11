@@ -671,38 +671,63 @@ class _WeeklyScheduleScreenState extends State<WeeklyScheduleScreen>
     final isCompact = width < _kWideBreakpoint;
     final usageMap = _schedule!.usageByCustomer();
 
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: Table(
-        border: TableBorder.all(
-          color: Colors.grey.shade300,
-          width: 0.5,
+    // 曜日・日付・日ごとの人数の見出しは、児童の行を下へスクロールしても
+    // 上に残す（2026-12-11）。見出しと本体を別の Table にし、列幅を同じにして揃える。
+    final columnWidths = <int, TableColumnWidth>{
+      0: isCompact
+          ? const FixedColumnWidth(120)
+          : const FixedColumnWidth(160),
+      for (int i = 1; i <= 7; i++) i: const FlexColumnWidth(1),
+      8: isCompact
+          ? const FixedColumnWidth(48)
+          : const FixedColumnWidth(56),
+    };
+    final side = BorderSide(color: Colors.grey.shade300, width: 0.5);
+
+    return Column(
+      children: [
+        // ── ヘッダー行（固定）
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          child: Table(
+            key: const Key('weeklyTableHeader'),
+            border: TableBorder.all(color: side.color, width: side.width),
+            columnWidths: columnWidths,
+            defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+            children: [_buildTableHeaderRow(isCompact)],
+          ),
         ),
-        columnWidths: {
-          0: isCompact
-              ? const FixedColumnWidth(120)
-              : const FixedColumnWidth(160),
-          for (int i = 1; i <= 7; i++) i: const FlexColumnWidth(1),
-          8: isCompact
-              ? const FixedColumnWidth(48)
-              : const FixedColumnWidth(56),
-        },
-        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-        children: [
-          // ── ヘッダー行
-          _buildTableHeaderRow(isCompact),
-          // ── 顧客行
-          for (final customer in tableCustomers)
-            _buildTableCustomerRow(
-              context,
-              customer,
-              usageMap[customer.id] ?? 0,
-              isCompact,
+        Expanded(
+          child: SingleChildScrollView(
+            key: const Key('weeklyTableBody'),
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: Table(
+              // 上の線は見出しの下の線と重なるので引かない
+              border: TableBorder(
+                left: side,
+                right: side,
+                bottom: side,
+                horizontalInside: side,
+                verticalInside: side,
+              ),
+              columnWidths: columnWidths,
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+              children: [
+                // ── 顧客行
+                for (final customer in tableCustomers)
+                  _buildTableCustomerRow(
+                    context,
+                    customer,
+                    usageMap[customer.id] ?? 0,
+                    isCompact,
+                  ),
+                // ── 日別合計行
+                _buildTableTotalRow(isCompact),
+              ],
             ),
-          // ── 日別合計行
-          _buildTableTotalRow(isCompact),
-        ],
-      ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -760,6 +785,16 @@ class _WeeklyScheduleScreenState extends State<WeeklyScheduleScreen>
                       style: const TextStyle(
                         fontSize: 9,
                         color: AppColors.onSurfaceVariant,
+                      ),
+                    ),
+                    // 日ごとの人数（下の「日計」と同じ数）。見出しと一緒に上に残る
+                    Text(
+                      '${_schedule?.slotForDay(i + 1)?.activeCount ?? 0}名',
+                      key: Key('weeklyHeadCount$i'),
+                      style: TextStyle(
+                        fontSize: isCompact ? 10 : 11,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
                       ),
                     ),
                   ],
