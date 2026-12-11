@@ -18,6 +18,8 @@ import '../verify/verify_faults.dart';
 import '../data/staff_session.dart';
 import '../services/settings_service.dart';
 import '../theme/app_theme.dart';
+import '../services/school_service.dart';
+import '../widgets/fold_section.dart';
 import '../widgets/journal_activity_options_section.dart';
 import '../widgets/unfocus_offscreen_text_field.dart';
 import '../widgets/motion/app_buttons.dart';
@@ -72,6 +74,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final List<TextEditingController> _vehicleCapCtrls = [];
   TimeOfDay _pickupStart = const TimeOfDay(hour: 8, minute: 30);
   TimeOfDay _dropoffEnd = const TimeOfDay(hour: 16, minute: 30);
+
+  /// 欄の開閉（はじめはすべて閉じる。開いた欄はこの端末に覚えておく。2026-12-11）
+  final FoldState _fold = FoldState(storageKey: 'ui.settings.openSections');
+
+  /// 欄の見出しと、開閉を覚えるときの名前
+  static const _sectionIds = <String, String>{
+    '事業所情報': 'facility',
+    '車両管理': 'vehicles',
+    '運営時間': 'hours',
+    '送迎': 'dropoff',
+    'お迎えの便': 'trips',
+    '学校の下校時刻': 'schoolTimes',
+    '業務日誌の内容の選択肢': 'journal',
+    'LINE応募の受付時間': 'slotTtl',
+    '管理者のLINE通知': 'adminLine',
+    '保護者への LINE の自動送信': 'lineAuto',
+    'Google Maps API': 'apiKey',
+    'アプリ情報': 'appInfo',
+  };
+
+  /// 保存されている API キー（入力欄と違えば「保存していない変更あり」）
+  String _savedJsKey = '';
 
   /// Day 14: 空き枠の応募受付時間（時間）
   int _slotTtlHours = AppSettings.defaultSlotTtlHours;
@@ -201,6 +225,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     SettingsService.instance.removeListener(_onSettingsChanged);
+    _fold.dispose();
     _facilityNameCtrl.dispose();
     _adminLineUserIdCtrl.dispose();
     _facilityAddressCtrl.dispose();
@@ -245,6 +270,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       // 再試行時は、読込失敗中に編集された他の設定項目を上書きしない
       if (reapplySettings) _applySettingsSync(settings);
       _jsApiKeyCtrl.text = jsKey ?? '';
+      _savedJsKey = jsKey ?? '';
       _jsApiKeyStatus = (jsKey != null && jsKey.isNotEmpty)
           ? ApiKeyStatus.valid
           : ApiKeyStatus.notSet;
@@ -284,7 +310,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // ── 保存処理 ─────────────────────────────────────────────────
 
   Future<void> _saveFacility() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      // 閉じた欄の入力が正しくないときも、どこが悪いか見えるように開く
+      _fold.reveal([
+        'facility',
+        for (final id in const ['vehicles', 'hours'])
+          if (_dirty(id)) id,
+      ]);
+      return;
+    }
     final newAddress = _facilityAddressCtrl.text.trim();
     final prevSettings = SettingsService.instance.getSettings();
     final addressChanged = prevSettings.facilityAddress != newAddress;
@@ -398,7 +432,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     await SettingsService.instance.saveJsApiKey(key);
     if (!mounted) return;
-    setState(() => _jsApiKeyStatus = ApiKeyStatus.valid);
+    setState(() {
+      _jsApiKeyStatus = ApiKeyStatus.valid;
+      _savedJsKey = key;
+    });
     _showSnack('API キーを保存しました', AppColors.success);
   }
 
@@ -443,6 +480,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted) return;
     setState(() {
       _jsApiKeyCtrl.clear();
+      _savedJsKey = '';
       _jsApiKeyStatus = ApiKeyStatus.notSet;
     });
     _showSnack('API キーを削除しました', AppColors.warning);
@@ -610,6 +648,99 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  // ── 欄の見出し（閉じているときの今の値・保存していない変更） ──────
+
+  /// 見出しを作り直すきっかけ（入力欄・保存先の設定）
+  Listenable _headListenable() => Listenable.merge([
+        _facilityNameCtrl,
+        _facilityAddressCtrl,
+        _maxStudentsCtrl,
+        _adminLineUserIdCtrl,
+        _jsApiKeyCtrl,
+        ..._vehicleNameCtrls,
+        ..._vehicleCapCtrls,
+        SettingsService.instance,
+        LineService.instance,
+        SchoolService.instance,
+      ]);
+
+  /// 保存ボタンのある欄で、入力が保存されている値と違うか
+  bool _dirty(String id) {
+    final s = SettingsService.instance.getSettings();
+    switch (id) {
+      case 'facility':
+        return _facilityNameCtrl.text.trim() != s.facilityName ||
+            _facilityAddressCtrl.text.trim() != s.facilityAddress;
+      case 'vehicles':
+        final names = _vehicleNameCtrls.map((c) => c.text.trim()).toList();
+        final caps =
+            _vehicleCapCtrls.map((c) => int.tryParse(c.text) ?? 5).toList();
+        return _vehicleCount != s.vehicleCount.clamp(1, 5) ||
+            !listEquals(names, s.vehicleNames.take(_vehicleCount).toList()) ||
+            !listEquals(caps, s.vehicleCapacities.take(_vehicleCount).toList());
+      case 'hours':
+        return _formatTime(_pickupStart) != s.defaultPickupStart ||
+            _formatTime(_dropoffEnd) != s.defaultDropoffEnd ||
+            (int.tryParse(_maxStudentsCtrl.text) ?? -1) != s.maxStudentsPerDay;
+      case 'adminLine':
+        return _adminLineUserIdCtrl.text.trim() != (s.adminLineUserId ?? '');
+      case 'apiKey':
+        return _apiKeyReady && _jsApiKeyCtrl.text.trim() != _savedJsKey.trim();
+    }
+    return false;
+  }
+
+  /// 閉じているときに見出しの下へ出す、今の値（入力中の値を含む）
+  String? _summary(String id) {
+    final s = SettingsService.instance.getSettings();
+    switch (id) {
+      case 'facility':
+        final name = _facilityNameCtrl.text.trim();
+        return '${name.isEmpty ? '事業所名 未入力' : name}'
+            '・地図の位置 ${s.hasGeocode ? 'あり' : 'なし'}';
+      case 'vehicles':
+        return '$_vehicleCount台（'
+            '${[
+              for (var i = 0; i < _vehicleNameCtrls.length; i++)
+                '${_vehicleNameCtrls[i].text.trim()} ${_vehicleCapCtrls[i].text.trim()}人',
+            ].join('・')}）';
+      case 'hours':
+        return 'お迎え開始 ${_formatTime(_pickupStart)}・お送り終了 ${_formatTime(_dropoffEnd)}'
+            '・1日の最大利用者数 ${_maxStudentsCtrl.text.trim()}名';
+      case 'dropoff':
+        return '帰りのお送り：${s.dropoffEnabled ? '行う' : '行わない'}';
+      case 'trips':
+        return 'まとめる幅 ${s.tripWindowMinutes}分・待たせてよい ${s.maxWaitMinutes}分'
+            '・次に出るまで ${s.vehicleTurnaroundMinutes}分・1台 ${s.maxTripsPerVehicle}便まで';
+      case 'schoolTimes':
+        return '学校 ${SchoolService.instance.allSchoolNames().length}校';
+      case 'journal':
+        return '選択肢 ${s.journalActivityOptions.length}件';
+      case 'slotTtl':
+        return '通知から $_slotTtlHours時間で締め切り';
+      case 'adminLine':
+        // userId そのものは出さない
+        return _adminLineUserIdCtrl.text.trim().isEmpty
+            ? '通知先：未設定（通知しない）'
+            : '通知先：設定済み';
+      case 'lineAuto':
+        final a = LineService.instance.automation;
+        if (!a.enabled) return '自動送信：使わない';
+        return '自動送信：使う（週の依頼：${a.weeklyEnabled ? '使う' : '使わない'}'
+            '・当日の確認：${a.dayConfirmEnabled ? '使う' : '使わない'}）';
+      case 'apiKey':
+        if (_apiKeyLoading) return 'キー：読み込み中';
+        if (_apiKeyLoadError != null) return 'キー：読み込めていません';
+        // キーそのものは出さない
+        return _jsApiKeyCtrl.text.trim().isEmpty ? 'キー：未設定' : 'キー：設定済み';
+      case 'appInfo':
+        return 'データストレージ：インターネット上（事業所で共有）';
+    }
+    return null;
+  }
+
+  FoldHeadInfo _headInfo(String id) => (summary: _summary(id), dirty: _dirty(id));
+
   // ════════════════════════════════════════════════════════════════
   // BUILD
   // ════════════════════════════════════════════════════════════════
@@ -634,6 +765,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // 欄はすべて閉じた状態から。見出しを押すと開く（2026-12-11）
+                  FoldAllButtons(
+                    fold: _fold,
+                    ids: _sectionIds.values.toList(),
+                    keyPrefix: 'settings',
+                  ),
+                  const SizedBox(height: 4),
                   _buildFacilitySection(),
                   const SizedBox(height: 16),
                   _buildVehicleSection(),
@@ -647,10 +785,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _buildSchoolTimesSection(),
                   const SizedBox(height: 16),
                   // ステップ3: 業務日誌「その日の内容」の選択肢（その場で保存する）
-                  const _SectionCard(
+                  _SectionCard(
+                    fold: _fold,
                     title: '業務日誌の内容の選択肢',
                     icon: Icons.description_outlined,
-                    child: JournalActivityOptionsSection(),
+                    child: const JournalActivityOptionsSection(),
                   ),
                   const SizedBox(height: 16),
                   _buildSlotTtlSection(),
@@ -676,6 +815,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildFacilitySection() {
     return _SectionCard(
+      fold: _fold,
       title: '事業所情報',
       icon: Icons.business,
       child: Column(
@@ -786,6 +926,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildVehicleSection() {
     return _SectionCard(
+      fold: _fold,
       title: '車両管理',
       icon: Icons.directions_car,
       child: Column(
@@ -880,6 +1021,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildOperatingHoursSection() {
     return _SectionCard(
+      fold: _fold,
       title: '運営時間',
       icon: Icons.access_time,
       child: Column(
@@ -958,6 +1100,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// 他の端末の変更も、この欄だけはそのまま表示に反映する（入力欄ではないため）
   Widget _buildDropoffSection() {
     return _SectionCard(
+      fold: _fold,
       title: '送迎',
       icon: Icons.directions_car_outlined,
       child: ListenableBuilder(
@@ -1005,6 +1148,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// お迎えの便の数字。押した時点で保存する（担当者が必要）。他の端末の変更も表示に反映する
   Widget _buildPickupTripsSection() {
     return _SectionCard(
+      fold: _fold,
       title: 'お迎えの便',
       icon: Icons.departure_board_outlined,
       child: ListenableBuilder(
@@ -1097,6 +1241,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildSchoolTimesSection() {
     return _SectionCard(
+      fold: _fold,
       title: '学校の下校時刻',
       icon: Icons.school_outlined,
       child: Column(
@@ -1188,6 +1333,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildSlotTtlSection() {
     return _SectionCard(
+      fold: _fold,
       title: 'LINE応募の受付時間',
       icon: Icons.timer_outlined,
       child: Column(
@@ -1249,6 +1395,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         final a = LineService.instance.automation;
         final u = LineService.instance.usage;
         return _SectionCard(
+          fold: _fold,
           title: '保護者への LINE の自動送信',
           icon: Icons.schedule_send_outlined,
           child: Column(
@@ -1314,6 +1461,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildAdminLineUserIdSection() {
     return _SectionCard(
+      fold: _fold,
       title: '管理者のLINE通知',
       icon: Icons.notifications_active_outlined,
       child: Column(
@@ -1363,6 +1511,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Widget _buildApiKeySection() {
     return _SectionCard(
+      fold: _fold,
       title: 'Google Maps API',
       icon: Icons.map,
       child: Column(
@@ -1572,10 +1721,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // ── セクション: アプリ情報 ────────────────────────────────────
 
   Widget _buildAppInfoSection() {
-    return const _SectionCard(
+    return _SectionCard(
+      fold: _fold,
       title: 'アプリ情報',
       icon: Icons.info_outline,
-      child: Column(
+      child: const Column(
         children: [
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -1612,11 +1762,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
 // _SectionCard
 // ════════════════════════════════════════════════════════════════
 class _SectionCard extends StatelessWidget {
+  final FoldState fold;
   final String title;
   final IconData icon;
   final Widget child;
 
   const _SectionCard({
+    required this.fold,
     required this.title,
     required this.icon,
     required this.child,
@@ -1624,35 +1776,16 @@ class _SectionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 1,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTheme.cardBorderRadius),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, color: AppColors.primary, size: 20),
-                const SizedBox(width: 8),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.onSurface,
-                  ),
-                ),
-              ],
-            ),
-            const Divider(height: 20),
-            child,
-          ],
-        ),
-      ),
+    final id = _SettingsScreenState._sectionIds[title] ?? title;
+    final state = context.findAncestorStateOfType<_SettingsScreenState>();
+    return FoldSection(
+      fold: fold,
+      id: id,
+      title: title,
+      icon: icon,
+      info: state == null ? null : () => state._headInfo(id),
+      listenable: state?._headListenable(),
+      child: child,
     );
   }
 }

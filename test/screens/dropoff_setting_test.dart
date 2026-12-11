@@ -26,6 +26,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
+import '../support/fold_helpers.dart';
 
 /// 設定「帰りのお送りも行う」（2026-12-01。既定は行わない）
 ///
@@ -242,6 +243,7 @@ void main() {
       await t.binding.setSurfaceSize(const Size(900, 3000));
       addTearDown(() => t.binding.setSurfaceSize(null));
       await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+      await openAllFolds(t, 'settings');
       await t.pump(const Duration(milliseconds: 500));
       final sw = find.byKey(const Key('settingsDropoffEnabled'));
       expect(t.getSize(sw).height, greaterThanOrEqualTo(48));

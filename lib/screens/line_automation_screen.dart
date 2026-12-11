@@ -1,6 +1,7 @@
 // Flutter 3.50 で material.dart 全体が非推奨（ほかの画面と同じ読み込みに揃える）
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
@@ -9,6 +10,7 @@ import '../models/line_automation_settings.dart';
 import '../services/line_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/clock_time_picker.dart';
+import '../widgets/fold_section.dart';
 import '../widgets/standard_density.dart';
 
 /// 保護者への LINE の自動送信の設定（段3-0。2026-12-09）
@@ -37,6 +39,11 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
   late final TextEditingController _limit;
   bool _saving = false;
 
+  /// 欄の開閉（2026-12-11）。使う設定になっている欄だけ最初から開く。
+  /// 開くたびに今の設定から決める（この画面は端末に覚えない）
+  late final FoldState _fold;
+  static const _foldIds = ['enabled', 'weekly', 'dayConfirm', 'templates'];
+
   static const _tplLabels = {
     'weeklyRequest': ('週の入力の依頼', '{deadline} に期日が入ります'),
     'weeklyReminder': ('未入力の保護者へのお知らせ', '{deadline} に期日が入ります'),
@@ -54,6 +61,12 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
     final t = _s.templates.toMap();
     _tpl = {for (final k in _tplLabels.keys) k: TextEditingController(text: t[k] as String)};
     _limit = TextEditingController(text: '${_s.monthlyLimit}');
+    _fold = FoldState(initiallyOpen: {
+      if (_s.enabled) 'enabled',
+      if (_s.weeklyEnabled) 'weekly',
+      if (_s.dayConfirmEnabled) 'dayConfirm',
+      if (_s.enabled && (_s.weeklyEnabled || _s.dayConfirmEnabled)) 'templates',
+    });
   }
 
   @override
@@ -62,6 +75,7 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
       c.dispose();
     }
     _limit.dispose();
+    _fold.dispose();
     super.dispose();
   }
 
@@ -172,7 +186,62 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
     );
   }
 
-  Widget _card(String title, IconData icon, List<Widget> children) => Card(
+  /// 閉じているときに見出しの下へ出す今の値と、保存していない変更があるか
+  FoldHeadInfo _headInfo(String id) {
+    final saved = LineService.instance.automation;
+    String use(bool v) => v ? '使う' : '使わない';
+    switch (id) {
+      case 'enabled':
+        return (summary: '自動送信：${use(_s.enabled)}', dirty: _s.enabled != saved.enabled);
+      case 'weekly':
+        return (
+          summary: _s.weeklyEnabled
+              ? '週の依頼：使う・依頼 ${_s.weeklyRequest.label}・期日 ${_s.weeklyDeadline.label}'
+              : '週の依頼：使わない',
+          dirty: _s.weeklyEnabled != saved.weeklyEnabled ||
+              _s.weeklyRequest != saved.weeklyRequest ||
+              !listEquals(_s.weeklyReminders, saved.weeklyReminders) ||
+              _s.weeklyDeadline != saved.weeklyDeadline,
+        );
+      case 'dayConfirm':
+        return (
+          summary: _s.dayConfirmEnabled
+              ? '当日の確認：使う・送る時刻 ${_s.dayConfirmTime}'
+              : '当日の確認：使わない',
+          dirty: _s.dayConfirmEnabled != saved.dayConfirmEnabled ||
+              _s.dayConfirmTime != saved.dayConfirmTime ||
+              _s.dayConfirmResendIntervalMinutes != saved.dayConfirmResendIntervalMinutes ||
+              _s.dayConfirmResendCount != saved.dayConfirmResendCount ||
+              _s.dayConfirmChangeCutoffMinutes != saved.dayConfirmChangeCutoffMinutes ||
+              _s.dayConfirmNoTimeCutoff != saved.dayConfirmNoTimeCutoff,
+        );
+      case 'templates':
+        final now = LineTemplates.read({for (final e in _tpl.entries) e.key: e.value.text});
+        return (summary: '文面 ${_tplLabels.length}種類', dirty: now != saved.templates);
+    }
+    return (summary: null, dirty: false);
+  }
+
+  /// [id] があれば、見出しを押して開閉できる欄にする
+  Widget _card(String title, IconData icon, List<Widget> children, {String? id}) => id != null
+      ? FoldSection(
+          fold: _fold,
+          id: id,
+          title: title,
+          icon: icon,
+          info: () => _headInfo(id),
+          listenable: id == 'templates' ? Listenable.merge(_tpl.values.toList()) : null,
+          padding: const EdgeInsets.all(14),
+          margin: const EdgeInsets.only(bottom: 12),
+          elevation: null,
+          iconSize: 18,
+          titleSize: 14,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: children,
+          ),
+        )
+      : Card(
         margin: const EdgeInsets.only(bottom: 12),
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -247,6 +316,8 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
                 children: [
                   _usageCard(),
+                  FoldAllButtons(fold: _fold, ids: _foldIds, keyPrefix: 'lineAuto'),
+                  const SizedBox(height: 4),
                   _card('使うかどうか', Icons.toggle_on_outlined, [
                     SwitchListTile(
                       key: const Key('lineAutoEnabled'),
@@ -259,7 +330,7 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                       value: _s.enabled,
                       onChanged: (v) => setState(() => _s = _s.copyWith(enabled: v)),
                     ),
-                  ]),
+                  ], id: 'enabled'),
                   _card('週の入力', Icons.date_range_outlined, [
                     SwitchListTile(
                       key: const Key('lineWeeklyEnabled'),
@@ -299,7 +370,7 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                       ),
                     _weekly('lineWeeklyDeadline', '期日', _s.weeklyDeadline,
                         (v) => setState(() => _s = _s.copyWith(weeklyDeadline: v))),
-                  ]),
+                  ], id: 'weekly'),
                   _card('当日の確認', Icons.today_outlined, [
                     SwitchListTile(
                       key: const Key('lineDayConfirmEnabled'),
@@ -357,7 +428,7 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                       '締め切りを過ぎると、LINE では中止も取り消しもできません（「はい」は受け付けます）。',
                       style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
                     ),
-                  ]),
+                  ], id: 'dayConfirm'),
                   _card('文面', Icons.edit_note_outlined, [
                     for (final e in _tplLabels.entries)
                       Padding(
@@ -375,7 +446,7 @@ class _LineAutomationPageState extends State<_LineAutomationPage> {
                           ),
                         ),
                       ),
-                  ]),
+                  ], id: 'templates'),
                   _card('月の通数の上限', Icons.speed_outlined, [
                     const Text(
                       'これを超えそうなときは送らずに止め、ホームに知らせます。'

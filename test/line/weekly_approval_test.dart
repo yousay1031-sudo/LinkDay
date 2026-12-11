@@ -41,6 +41,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
 import '../support/layout_checks.dart';
+import '../support/fold_helpers.dart';
 
 /// 段3-B（2026-12-10）: 週の申請の承認（アプリ側）
 ///  - 日ごとの違い（足す・休む・時刻が変わる）と注意（定員を超える・契約していない曜日・職員が変更済み・遅れ）
@@ -600,6 +601,7 @@ void main() {
 
     testWidgets('文面の設定に「承認の結果」', (t) async {
       await open(t, const LineAutomationScreen(), const Size(820, 4000));
+      await openAllFolds(t, 'lineAuto');
       expect(find.byKey(const Key('lineTemplate_weeklyResult')), findsOneWidget);
       await leave(t);
     });

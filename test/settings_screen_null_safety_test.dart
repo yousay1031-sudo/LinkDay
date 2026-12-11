@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:linkday_app/screens/settings_screen.dart';
 import 'package:linkday_app/services/settings_service.dart';
+import 'support/fold_helpers.dart';
 
 /// 回帰テスト: SettingsScreen 初回 build で
 /// "Null check operator used on a null value" / RangeError が出ないこと。
@@ -40,6 +41,7 @@ void main() {
   testWidgets('SettingsScreen 初回 build が空データ状態で例外なく完了する',
       (tester) async {
     await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await openAllFolds(tester, 'settings');
     // 初回フレーム（旧コードではここで NullError が発生していた）
     expect(tester.takeException(), isNull);
     await tester.pump();

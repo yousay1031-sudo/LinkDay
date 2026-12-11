@@ -32,6 +32,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
 import '../support/layout_checks.dart';
+import '../support/fold_helpers.dart';
 
 /// 段3-A（2026-12-10）: 週の依頼の提出状況（アプリ側）
 ///  - 記録の読み取り・一覧の状態（未提出／期日を過ぎた未提出／提出済み（承認待ち）／LINE 未連携）
@@ -344,6 +345,7 @@ void main() {
 
       testWidgets('幅 $w: 設定の画面に「週の依頼を使う」と依頼・再送・期日・文面', (t) async {
         await open(t, const LineAutomationScreen(), Size(w, 900));
+        await openAllFolds(t, 'lineAuto');
         expect(t.takeException(), isNull);
         for (final k in [
           'lineWeeklyEnabled',
@@ -454,6 +456,109 @@ void main() {
       await t.runAsync(() => _enable(false));
     });
 
+    for (final w in [820.0, 1280.0]) {
+      testWidgets('幅 $w: 週間利用計画の表は、下へスクロールしても曜日・日付・日ごとの人数の見出しが上に残る', (t) async {
+        // 高さを詰めて、児童の行がスクロールする大きさにする
+        await open(t, const WeeklyScheduleScreen(), Size(w, 380));
+        await t.runAsync(_settle);
+        await _ms(t, 400);
+        expect(t.takeException(), isNull);
+        final head = find.byKey(const Key('weeklyTableHeader'));
+        final body = find.byKey(const Key('weeklyTableBody'));
+        expect(head, findsOneWidget);
+        expect(find.descendant(of: body, matching: head), findsNothing,
+            reason: '見出しはスクロールする部分の外');
+        for (var i = 0; i < 7; i++) {
+          expect(find.byKey(Key('weeklyHeadCount$i')), findsOneWidget);
+        }
+        final headTop = t.getRect(head).top;
+        final firstRow = find.text('架空 k-late').first;
+        final rowTop = t.getRect(firstRow).top;
+        await t.drag(body, const Offset(0, -200));
+        await _ms(t, 300);
+        expect(t.getRect(firstRow).top, lessThan(rowTop), reason: '児童の行はスクロールした');
+        expect(t.getRect(head).top, headTop, reason: '見出しは動かない');
+        expect(t.getRect(find.byKey(const Key('weeklyHeadCount0'))).top,
+            greaterThanOrEqualTo(headTop));
+        // 見出しと本体の列の位置が揃っている（月の列の左端）
+        final headCells = t.getRect(find.byKey(const Key('weeklyHeadCount0')));
+        expect(headCells.center.dx, greaterThan(w >= 1100 ? 160 : 120));
+        await leave(t);
+      });
+    }
+
+    for (final w in [390.0, 820.0, 1280.0]) {
+      testWidgets('幅 $w: LINE の自動送信の画面は欄ごとに折りたためる。使う設定の欄だけ最初から開く', (t) async {
+        String summary(String id) =>
+            t.widget<Text>(find.byKey(ValueKey('foldSummary_$id'))).data!;
+        // 使わない設定: すべて閉じ、見出しに「使わない」
+        await t.runAsync(() => _enable(false));
+        await open(t, const LineAutomationScreen(), Size(w, 1400));
+        expect(t.takeException(), isNull);
+        expect(find.byKey(const Key('lineAutoEnabled')), findsNothing);
+        expect(find.byKey(const Key('lineWeeklyEnabled')), findsNothing);
+        expect(summary('enabled'), '自動送信：使わない');
+        expect(summary('weekly'), '週の依頼：使わない');
+        expect(summary('templates'), '文面 7種類');
+        expect(find.byKey(const Key('lineMonthlyLimit')), findsOneWidget, reason: '上限の欄は折りたたまない');
+        checkTapTargets(t, find.byType(LineAutomationScreen));
+        await leave(t);
+
+        // 自動送信と週の依頼を使う設定: その2つと文面だけ開く
+        await t.runAsync(() => _enable(true));
+        await open(t, const LineAutomationScreen(), Size(w, 1400));
+        expect(t.takeException(), isNull);
+        expect(find.byKey(const Key('lineAutoEnabled')), findsOneWidget);
+        expect(find.byKey(const Key('lineWeeklyEnabled')), findsOneWidget);
+        expect(find.byKey(const Key('lineTemplate_policy')), findsOneWidget);
+        expect(find.byKey(const Key('lineDayConfirmEnabled')), findsNothing);
+        expect(summary('dayConfirm'), '当日の確認：使わない');
+
+        // 保存せずに週の依頼を切って閉じる → 印が出て、値は残る
+        await t.ensureVisible(find.byKey(const Key('lineWeeklyEnabled')));
+        await _ms(t, 200);
+        await t.tap(find.byKey(const Key('lineWeeklyEnabled')));
+        await _ms(t, 200);
+        await t.ensureVisible(find.byKey(const ValueKey('fold_weekly')));
+        await _ms(t, 200);
+        await t.tap(find.byKey(const ValueKey('fold_weekly')));
+        await _ms(t, 200);
+        expect(find.byKey(const ValueKey('foldDirty_weekly')), findsOneWidget);
+        expect(summary('weekly'), '週の依頼：使わない');
+        expect(find.byKey(const ValueKey('foldDirty_enabled')), findsNothing);
+        await t.tap(find.byKey(const ValueKey('fold_weekly')));
+        await _ms(t, 200);
+        expect(t.widget<SwitchListTile>(find.byKey(const Key('lineWeeklyEnabled'))).value, isFalse);
+
+        // 文面も、閉じても入力が残る
+        await t.ensureVisible(find.byKey(const Key('lineTemplate_policy')));
+        await _ms(t, 200);
+        await t.enterText(find.byKey(const Key('lineTemplate_policy')), '架空の扱い');
+        await _ms(t, 100);
+        await t.ensureVisible(find.byKey(const ValueKey('fold_templates')));
+        await _ms(t, 200);
+        await t.tap(find.byKey(const ValueKey('fold_templates')));
+        await _ms(t, 200);
+        expect(find.byKey(const ValueKey('foldDirty_templates')), findsOneWidget);
+        // 「すべて開く」は上にある（ListView なので、上へ戻してから押す）
+        await t.scrollUntilVisible(find.byKey(const Key('lineAutoOpenAll')), -300,
+            scrollable: find.byType(Scrollable).first);
+        await _ms(t, 200);
+        await t.tap(find.byKey(const Key('lineAutoOpenAll')));
+        await _ms(t, 200);
+        await t.scrollUntilVisible(find.byKey(const Key('lineDayConfirmEnabled')), 300,
+            scrollable: find.byType(Scrollable).first);
+        expect(find.byKey(const Key('lineDayConfirmEnabled')), findsOneWidget);
+        await t.scrollUntilVisible(find.byKey(const Key('lineTemplate_policy')), 300,
+            scrollable: find.byType(Scrollable).first);
+        await _ms(t, 200);
+        expect(t.widget<TextField>(find.byKey(const Key('lineTemplate_policy'))).controller!.text,
+            '架空の扱い');
+        await leave(t);
+        await t.runAsync(() => _enable(false));
+      });
+    }
+
     testWidgets('週間利用計画: 人数は依頼の対象の週を表示しているときに出す', (t) async {
       await t.runAsync(() => _enable(true));
       await t.pumpWidget(MaterialApp(
@@ -504,6 +609,7 @@ void main() {
 
     testWidgets('設定の画面で「週の依頼を使う」を入れて保存できる', (t) async {
       await open(t, const LineAutomationScreen(), const Size(820, 3000));
+      await openAllFolds(t, 'lineAuto');
       await t.ensureVisible(find.byKey(const Key('lineWeeklyEnabled')));
       await _ms(t, 200);
       await t.tap(find.byKey(const Key('lineWeeklyEnabled')));

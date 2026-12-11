@@ -34,6 +34,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
 import '../support/layout_checks.dart';
+import '../support/fold_helpers.dart';
 
 /// 段3-C（2026-12-10）: 利用当日の確認（アプリ側）
 ///  - 記録の読み取り・一覧の状態（送る前／送った／再送した／はい／中止／電話待ち／LINE 未連携）
@@ -442,6 +443,7 @@ void main() {
 
       testWidgets('幅 $w: 設定の画面に当日の確認の項目（使う・時刻の無い児童の締め切り・文面）', (t) async {
         await open(t, const LineAutomationScreen(), Size(w, 900));
+        await openAllFolds(t, 'lineAuto');
         expect(t.takeException(), isNull);
         for (final k in ['lineDayConfirmEnabled', 'lineNoTimeCutoff', 'lineTemplate_dayConfirmNoTime']) {
           await t.scrollUntilVisible(find.byKey(Key(k)), 200,
@@ -457,6 +459,7 @@ void main() {
 
     testWidgets('設定の画面で当日の確認を「使う」にして保存できる', (t) async {
       await open(t, const LineAutomationScreen(), const Size(820, 3000));
+      await openAllFolds(t, 'lineAuto');
       await t.ensureVisible(find.byKey(const Key('lineDayConfirmEnabled')));
       await _ms(t, 200);
       await t.tap(find.byKey(const Key('lineDayConfirmEnabled')));

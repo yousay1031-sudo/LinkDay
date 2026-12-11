@@ -11,6 +11,7 @@ import 'package:linkday_app/services/settings_service.dart';
 import 'package:linkday_app/services/vacancy_notification_service.dart';
 
 import 'support/fake_backend.dart';
+import 'support/fold_helpers.dart';
 
 /// Day 15: 管理者 LINE userId（AppSettings field16）
 ///
@@ -236,6 +237,7 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(900, 3600));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+      await openAllFolds(tester, 'settings');
       await tester.pump(const Duration(milliseconds: 500));
     }
 

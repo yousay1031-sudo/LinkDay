@@ -15,6 +15,7 @@ import 'package:linkday_app/services/settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
+import '../support/fold_helpers.dart';
 
 /// お迎えの便の数字（2026-12-02。設定で調整できる）
 ///
@@ -62,6 +63,7 @@ void main() {
     await t.binding.setSurfaceSize(const Size(390, 4000));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await openAllFolds(t, 'settings');
     await t.pump(const Duration(milliseconds: 500));
     expect(t.takeException(), isNull);
     const values = {'tripWindow': '20 分', 'maxWait': '15 分', 'turnaround': '40 分', 'maxTrips': '2 便'};
@@ -112,6 +114,7 @@ void main() {
     await t.binding.setSurfaceSize(const Size(390, 4000));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await openAllFolds(t, 'settings');
     await t.pump(const Duration(milliseconds: 500));
     final sw = find.byKey(const Key('settingsTripDropLongWait'));
     expect(t.widget<SwitchListTile>(sw).value, isFalse);

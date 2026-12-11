@@ -14,6 +14,7 @@ import 'package:linkday_app/services/settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
+import '../support/fold_helpers.dart';
 
 /// 設定のアプリ情報: 「バージョン」は pubspec.yaml の version（手で書いた値ではない）。
 ///
@@ -81,6 +82,7 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.runAsync(() async {
       await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+      await openAllFolds(t, 'settings');
       await AppVersion.load();
     });
     await t.pump(const Duration(milliseconds: 500));
@@ -95,6 +97,7 @@ void main() {
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.runAsync(() async {
       await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+      await openAllFolds(t, 'settings');
       await AppVersion.load();
     });
     await t.pump(const Duration(milliseconds: 500));

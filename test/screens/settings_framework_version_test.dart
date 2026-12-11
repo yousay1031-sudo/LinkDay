@@ -11,6 +11,7 @@ import 'package:linkday_app/services/settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
+import '../support/fold_helpers.dart';
 
 /// 設定のアプリ情報: Flutter の版は、実際に使っている SDK の版と同じ（手で書いた値ではない）
 void main() {
@@ -48,6 +49,7 @@ void main() {
     await t.binding.setSurfaceSize(const Size(900, 4000));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await openAllFolds(t, 'settings');
     await t.pump(const Duration(milliseconds: 500));
     expect(find.text('Flutter ${sdkVersion()}'), findsOneWidget);
     expect(find.text('Flutter 3.35.4'), findsNothing);

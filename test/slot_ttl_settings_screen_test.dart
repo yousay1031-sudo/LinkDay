@@ -9,6 +9,7 @@ import 'package:linkday_app/screens/settings_screen.dart';
 import 'package:linkday_app/services/settings_service.dart';
 
 import 'support/fake_backend.dart';
+import 'support/fold_helpers.dart';
 
 /// Day 14: 設定画面「LINE応募の受付時間」の操作テスト
 void main() {
@@ -33,6 +34,7 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(900, 3000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await openAllFolds(tester, 'settings');
     await tester.pump(const Duration(milliseconds: 500));
   }
 
@@ -41,6 +43,9 @@ void main() {
   /// 継続が fake のマイクロタスクに積まれたまま残り、tearDownAll の
   /// Hive.close が永久に待つ。実時間ゾーンで開始すれば普通に完了する。
   Future<void> tapReal(WidgetTester tester, Key key) async {
+    // 欄の見出しが開閉できる形になり、画面が少し長くなった（2026-12-11）
+    await tester.ensureVisible(find.byKey(key));
+    await tester.pump();
     await tester.runAsync(() async {
       await tester.tap(find.byKey(key));
       await Future<void>.delayed(const Duration(milliseconds: 300));

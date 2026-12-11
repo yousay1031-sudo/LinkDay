@@ -10,6 +10,7 @@ import 'package:linkday_app/services/settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
+import '../support/fold_helpers.dart';
 
 /// 設定画面: 保存する前に、入力中の欄を画面の外までスクロールして戻っても入力が消えないこと。
 ///
@@ -41,6 +42,7 @@ void main() {
     await t.binding.setSurfaceSize(size);
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await openAllFolds(t, 'settings');
     await t.pump(const Duration(milliseconds: 500));
     final list = find.byType(Scrollable).first;
     await t.scrollUntilVisible(field, 200, scrollable: list);
@@ -93,6 +95,7 @@ void main() {
     await t.binding.setSurfaceSize(const Size(900, 700));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await openAllFolds(t, 'settings');
     await t.pump(const Duration(milliseconds: 500));
     final field = find.widgetWithText(TextFormField, '事業所名');
     final list = find.byType(Scrollable).first;
@@ -116,6 +119,7 @@ void main() {
     await t.binding.setSurfaceSize(const Size(900, 700));
     addTearDown(() => t.binding.setSurfaceSize(null));
     await t.pumpWidget(const MaterialApp(home: SettingsScreen()));
+    await openAllFolds(t, 'settings');
     await t.pump(const Duration(milliseconds: 500));
     final field = find.widgetWithText(TextFormField, '事業所名');
     await t.tap(field);

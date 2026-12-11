@@ -11,6 +11,7 @@ import 'package:linkday_app/screens/settings_screen.dart';
 import 'package:linkday_app/services/settings_service.dart';
 
 import 'support/fake_backend.dart';
+import 'support/fold_helpers.dart';
 
 /// 回帰テスト: APIキーの読込に失敗している間、読めていない既存値を
 /// 空値で上書き・削除しないこと。他の設定項目は引き続き保存できること。
@@ -43,6 +44,7 @@ void main() {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(MaterialApp(
         home: SettingsScreen(debugLoadJsApiKey: loader)));
+    await openAllFolds(tester, 'settings');
   }
 
   bool enabled(WidgetTester tester, Key k) {
@@ -124,6 +126,9 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
     expect(enabled(t, const Key('apiKeySaveButton')), isFalse);
     fail = false;
+    // 欄の見出しが開閉できる形になり、画面が長くなった（2026-12-11）
+    await t.ensureVisible(find.byKey(const Key('errorRetryButton')));
+    await t.pump();
     await t.tap(find.byKey(const Key('errorRetryButton')));
     await t.pump();
     await t.pump(const Duration(milliseconds: 700));

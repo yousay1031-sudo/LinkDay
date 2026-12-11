@@ -27,6 +27,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
 import '../support/layout_checks.dart';
+import '../support/fold_helpers.dart';
 
 /// 段3-0（2026-12-09）: 保護者向け LINE の土台（アプリ側）
 ///  - 自動送信の設定（丸め・保存。ほかの設定の項目と互いに上書きしない）
@@ -246,6 +247,7 @@ void main() {
 
       testWidgets('幅 $w: LINE の自動送信の設定の画面（はみ出し・押せる範囲）', (t) async {
         await open(t, const LineAutomationScreen(), Size(w, 900));
+        await openAllFolds(t, 'lineAuto');
         expect(t.takeException(), isNull);
         expect(find.byKey(const Key('lineUsageCard')), findsOneWidget);
         checkTapTargets(t, find.byType(LineAutomationScreen));
@@ -261,6 +263,7 @@ void main() {
 
     testWidgets('設定の画面で入れた値を保存すると、丸めて保存する', (t) async {
       await open(t, const LineAutomationScreen(), const Size(820, 3000));
+      await openAllFolds(t, 'lineAuto');
       await t.tap(find.byKey(const Key('lineAutoEnabled')));
       await _ms(t, 200);
       await t.tap(find.byKey(const Key('lineResendCountPlus')));
