@@ -900,6 +900,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     key: const Key('homeWeeklyPendingApproval'),
                     style: TextButton.styleFrom(
                       minimumSize: const Size(48, 48),
+                      visualDensity: VisualDensity.standard, // パソコンのブラウザでも押せる範囲 48
+                      tapTargetSize: MaterialTapTargetSize.padded,
                       foregroundColor: AppColors.info,
                       textStyle: const TextStyle(fontWeight: FontWeight.w700),
                     ),

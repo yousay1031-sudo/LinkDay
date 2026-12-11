@@ -38,8 +38,11 @@ class WeeklyRequestButtons extends StatelessWidget {
         final c = svc.weekKey == weekKey ? svc.counts : null;
         final overdue = c != null && svc.deadlinePassed && c.unsubmitted > 0;
         final pending = c?.pending ?? 0;
+        // 詰めた表示（パソコンのブラウザ）でも、押せる範囲を 48 にする
         final style = OutlinedButton.styleFrom(
           minimumSize: const Size(48, 48),
+          visualDensity: VisualDensity.standard,
+          tapTargetSize: MaterialTapTargetSize.padded,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         );
         return Container(
