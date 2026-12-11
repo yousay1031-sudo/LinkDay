@@ -18,15 +18,22 @@ import 'weekly_approval_screen.dart';
 /// 児童（保護者）ごとに、未提出／提出済み（承認待ち）／LINE 未連携、提出日時、遅れ、知らせの回数。
 /// 期日を過ぎた未提出は上にまとめて赤で出す。提出された中身（日ごとの使う／使わないと時間割）を読め、
 /// 未提出の保護者へ手で知らせを送り直せる（1 人 1 日 1 回まで）。承認は承認の画面（weekly_approval_screen.dart）。
+///
+/// weekKey を渡すとその週を開く（週間利用計画で表示している週。2026-12-11）。
 class WeeklySubmissionScreen extends StatelessWidget {
-  const WeeklySubmissionScreen({super.key});
+  const WeeklySubmissionScreen({super.key, this.weekKey});
+
+  /// 開く週（null なら今の表示のまま。ふだんは依頼の対象の週）
+  final String? weekKey;
 
   @override
-  Widget build(BuildContext context) => const StandardDensity(child: _WeeklySubmissionPage());
+  Widget build(BuildContext context) =>
+      StandardDensity(child: _WeeklySubmissionPage(weekKey: weekKey));
 }
 
 class _WeeklySubmissionPage extends StatefulWidget {
-  const _WeeklySubmissionPage();
+  const _WeeklySubmissionPage({this.weekKey});
+  final String? weekKey;
 
   @override
   State<_WeeklySubmissionPage> createState() => _WeeklySubmissionPageState();
@@ -35,6 +42,18 @@ class _WeeklySubmissionPage extends StatefulWidget {
 class _WeeklySubmissionPageState extends State<_WeeklySubmissionPage> {
   final Set<String> _busy = {};
   static final _md = DateFormat('M/d');
+
+  @override
+  void initState() {
+    super.initState();
+    WeeklySubmissionService.instance.openView(widget.weekKey);
+  }
+
+  @override
+  void dispose() {
+    WeeklySubmissionService.instance.closeView();
+    super.dispose();
+  }
 
   static Color colorOf(WeeklySubmissionState s) {
     switch (s) {

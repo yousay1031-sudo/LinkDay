@@ -1272,6 +1272,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     MaterialPageRoute<void>(builder: (_) => const LineAutomationScreen())),
               ),
               const SizedBox(height: 8),
+              const Text(
+                'ふだんは、週の提出状況と申請の承認は週間利用計画・ホームから、'
+                '当日の確認はホーム・翌日予約選択・送迎計画から開けます。',
+                key: Key('settingsEntriesHint'),
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
               OutlinedButton.icon(
                 key: const Key('settingsPickupConfirm'),
                 style: OutlinedButton.styleFrom(minimumSize: const Size(48, 48)),

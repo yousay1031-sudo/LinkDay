@@ -21,6 +21,7 @@ import '../theme/app_theme.dart';
 import '../utils/name_search.dart';
 import '../utils/week_util.dart';
 import 'timetable_input_screen.dart';
+import '../widgets/request_entries.dart';
 import '../widgets/pickup_time_dialog.dart';
 import '../widgets/pickup_choice_dialog.dart';
 import 'attendance_screen.dart';
@@ -530,6 +531,12 @@ class _NextDayBookingScreenState extends State<NextDayBookingScreen> {
           : Column(
               children: [
                 _dateBar(d),
+                // 段3-C: 当日の確認（今日）の一覧を開く（使う設定のとき。2026-12-11）
+                const PickupConfirmBanner(
+                  keyPrefix: 'nextDay',
+                  title: '今日の当日の確認',
+                  margin: EdgeInsets.fromLTRB(8, 4, 8, 4),
+                ),
                 if (!_editable) _readOnlyNote(d),
                 if (_error != null)
                   Expanded(child: Center(child: _errorView()))

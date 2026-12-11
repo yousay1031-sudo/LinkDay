@@ -80,15 +80,21 @@ void _snack(BuildContext context, ApprovalOutcome r, {String? lead}) {
 /// 週を選ぶと、提出のある児童ごとに 1 行。押すと日ごとの申請・今の予定・違い・注意と、
 /// 承認・直す・見送るの操作。上の「注意の無い日をまとめて承認」は、定員を超える日・契約していない曜日・
 /// 職員が変更済みの日を除いて承認する。
+///
+/// weekKey を渡すとその週を開く（週間利用計画で表示している週。2026-12-11）。
 class WeeklyApprovalScreen extends StatelessWidget {
-  const WeeklyApprovalScreen({super.key});
+  const WeeklyApprovalScreen({super.key, this.weekKey});
+
+  /// 開く週（null なら今の表示のまま。ふだんは依頼の対象の週）
+  final String? weekKey;
 
   @override
-  Widget build(BuildContext context) => const StandardDensity(child: _ApprovalListPage());
+  Widget build(BuildContext context) => StandardDensity(child: _ApprovalListPage(weekKey: weekKey));
 }
 
 class _ApprovalListPage extends StatefulWidget {
-  const _ApprovalListPage();
+  const _ApprovalListPage({this.weekKey});
+  final String? weekKey;
   @override
   State<_ApprovalListPage> createState() => _ApprovalListPageState();
 }
@@ -96,6 +102,18 @@ class _ApprovalListPage extends StatefulWidget {
 class _ApprovalListPageState extends State<_ApprovalListPage> {
   bool _busy = false;
   String? _loaded;
+
+  @override
+  void initState() {
+    super.initState();
+    WeeklySubmissionService.instance.openView(widget.weekKey);
+  }
+
+  @override
+  void dispose() {
+    WeeklySubmissionService.instance.closeView();
+    super.dispose();
+  }
 
   void _ensure(String weekKey) {
     if (_loaded == weekKey) return;

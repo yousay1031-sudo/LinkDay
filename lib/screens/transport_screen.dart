@@ -34,6 +34,7 @@ import '../widgets/motion/success_feedback.dart';
 import '../widgets/skeletons/screen_skeletons.dart';
 import 'settings_screen.dart';
 import 'transport_map_screen.dart';
+import '../widgets/request_entries.dart';
 
 /// 送迎計画画面
 class TransportScreen extends StatefulWidget {
@@ -931,6 +932,12 @@ class _TransportScreenState extends State<TransportScreen>
       body: Column(
         children: [
           _buildDateNav(),
+          // 段3-C: 当日の確認（今日）の一覧を開く（使う設定のとき。2026-12-11）
+          const PickupConfirmBanner(
+            keyPrefix: 'transportToday',
+            title: '今日の当日の確認',
+            margin: EdgeInsets.fromLTRB(8, 4, 8, 4),
+          ),
           // 段3-C: 今日、当日の確認で中止になった児童（組み直しは職員が行う。自動では外さない）
           if (!_initialLoading)
             ListenableBuilder(

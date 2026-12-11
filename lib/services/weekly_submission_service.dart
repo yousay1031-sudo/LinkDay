@@ -83,6 +83,30 @@ class WeeklySubmissionService extends ChangeNotifier {
     await first.future.timeout(const Duration(seconds: 10), onTimeout: () {});
   }
 
+  // ── 開いている画面の数（2026-12-11） ─────────────────────────
+  //
+  // 提出状況・承認の画面は、週間利用計画で表示している週を開ける。画面をすべて閉じたら
+  // 依頼の対象の週に戻す（ホームの帯と週間利用計画のボタンの人数は、依頼の対象の週の分）。
+  int _views = 0;
+
+  /// 提出状況・承認の画面を開いた（weekKey を渡すとその週を出す）
+  void openView([String? key]) {
+    _views++;
+    if (key == null) return;
+    // 画面を作っている途中に知らせを出さないように、あとで切り替える
+    scheduleMicrotask(() {
+      if (_attached && key != _weekKey) showWeek(key);
+    });
+  }
+
+  /// 提出状況・承認の画面を閉じた
+  void closeView() {
+    if (_views > 0) _views--;
+    scheduleMicrotask(() {
+      if (_views == 0 && _attached && _weekKey != targetWeekKey) showWeek(targetWeekKey);
+    });
+  }
+
   void _subscribe(String key, Completer<void> first) {
     _sub?.cancel();
     _reqSub?.cancel();
@@ -126,6 +150,7 @@ class WeeklySubmissionService extends ChangeNotifier {
     _finalReminderAt = null;
     _weekKey = null;
     _attached = false;
+    _views = 0;
   }
 
   // ── 読み取り ────────────────────────────────────────────────
@@ -224,6 +249,26 @@ class WeeklySubmissionService extends ChangeNotifier {
   /// ホームの「承認待ち N名」（段3-B）: 表示中の週で、承認待ち（出し直しを含む）の人数
   int get pendingApprovalCount =>
       rows().where((r) => r.state.waitingApproval).length;
+
+  /// 表示中の週の人数（ホームの帯・週間利用計画のボタン）: 依頼した人（LINE 連携あり。提出のある人を含む）、
+  /// 提出した人、未提出の人
+  ({int requested, int submitted, int unsubmitted, int pending}) get counts {
+    var requested = 0, submitted = 0, unsubmitted = 0, pending = 0;
+    for (final r in rows()) {
+      if (r.state != WeeklySubmissionState.notLinked) requested++;
+      if (r.state.hasRequest) submitted++;
+      if (r.state == WeeklySubmissionState.notSubmitted ||
+          r.state == WeeklySubmissionState.overdue) {
+        unsubmitted++;
+      }
+      if (r.state.waitingApproval) pending++;
+    }
+    return (requested: requested, submitted: submitted, unsubmitted: unsubmitted, pending: pending);
+  }
+
+  /// ホームの帯・週間利用計画のボタンを出すか: 週の依頼を使う設定のとき。
+  /// 使わない設定でも、承認待ちが残っていれば出す（使っていない事業所には何も出さない）
+  bool get showEntries => enabled || (weekKey == targetWeekKey && pendingApprovalCount > 0);
 
   int get homeUnsubmittedCount {
     if (!enabled || weekKey != targetWeekKey) return 0;

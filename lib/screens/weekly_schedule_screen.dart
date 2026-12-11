@@ -15,6 +15,7 @@ import '../widgets/motion/app_buttons.dart';
 import '../widgets/motion/skeleton_gate.dart';
 import '../widgets/motion/success_feedback.dart';
 import '../widgets/skeletons/screen_skeletons.dart';
+import '../widgets/request_entries.dart';
 import '../utils/load_sequencer.dart';
 import '../utils/week_util.dart';
 
@@ -625,6 +626,8 @@ class _WeeklyScheduleScreenState extends State<WeeklyScheduleScreen>
           weekStart: _currentWeekStart,
           schedule: _schedule,
         ),
+        // 段3-A・B: 表示している週の「保護者の提出状況」「申請の承認」（週の依頼を使う設定のとき。2026-12-11）
+        WeeklyRequestButtons(weekKey: WeekUtil.weekKeyFromDate(_currentWeekStart)),
         // ── メイン
         Expanded(
           child: LayoutBuilder(

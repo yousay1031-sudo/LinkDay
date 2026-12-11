@@ -15,6 +15,8 @@ import 'package:linkday_app/models/notification_log.dart';
 import 'package:linkday_app/models/weekly_submission.dart';
 import 'package:linkday_app/screens/home_screen.dart';
 import 'package:linkday_app/screens/line_automation_screen.dart';
+import 'package:linkday_app/screens/weekly_approval_screen.dart';
+import 'package:linkday_app/screens/weekly_schedule_screen.dart';
 import 'package:linkday_app/screens/weekly_submission_screen.dart';
 import 'package:linkday_app/services/customer_service.dart';
 import 'package:linkday_app/services/line_service.dart';
@@ -24,6 +26,8 @@ import 'package:linkday_app/services/vacancy_notification_service.dart';
 import 'package:linkday_app/services/weekly_submission_service.dart';
 import 'package:linkday_app/theme/app_motion.dart';
 import 'package:linkday_app/theme/app_theme.dart';
+import 'package:linkday_app/utils/week_util.dart';
+import 'package:linkday_app/widgets/request_entries.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/fake_backend.dart';
@@ -296,19 +300,45 @@ void main() {
         await leave(t);
       });
 
-      testWidgets('幅 $w: ホームに「来週の予定 未提出 N名」（使う設定のときだけ）', (t) async {
+      testWidgets('幅 $w: ホームの「来週の予定：提出 N/M名・承認待ち N名」（使う設定の間は出す。未提出が期日を過ぎたら赤）', (t) async {
         await open(t, const HomeScreen(), Size(w, 1200));
-        expect(find.byKey(const Key('homeWeeklyUnsubmitted')), findsNothing, reason: '使わない設定');
+        // 使わない設定: 承認待ちが残っているので出す（赤にはしない）
+        expect(find.byKey(const Key('homeWeekly')), findsOneWidget);
+        expect(find.byKey(const Key('homeWeeklyUnsubmitted')), findsNothing);
         await leave(t);
         await t.runAsync(() => _enable(true));
         await open(t, const HomeScreen(), Size(w, 1200));
         expect(t.takeException(), isNull);
+        expect(find.byKey(const Key('homeWeekly')), findsOneWidget);
+        expect(t.widget<Text>(find.byKey(const Key('homeWeeklyText'))).data,
+            '来週の予定：提出 2/4名・承認待ち 2名');
         expect(find.byKey(const Key('homeWeeklyUnsubmitted')), findsOneWidget);
-        expect(find.text('来週の予定 未提出 2名'), findsOneWidget);
-        expect(t.getSize(find.byKey(const Key('homeWeeklyUnsubmitted'))).height,
-            greaterThanOrEqualTo(48));
-        checkTapTargets(t, find.byKey(const Key('homeWeeklyUnsubmitted')));
+        expect(find.text('未提出 2名'), findsOneWidget);
+        expect(find.byKey(const Key('homeWeeklyPendingApproval')), findsOneWidget);
+        expect(t.getSize(find.byKey(const Key('homeWeekly'))).height, greaterThanOrEqualTo(48));
+        checkTapTargets(t, find.byKey(const Key('homeWeekly')));
+        // 押すと週の提出状況
+        await t.tap(find.byKey(const Key('homeWeeklyText')));
+        await _ms(t, 800);
+        expect(find.byType(WeeklySubmissionScreen), findsOneWidget);
         await leave(t);
+        // 期日の前（最後の再送の前）: 赤にしない（帯は出る）
+        WeeklySubmissionService.now = _sat20;
+        await t.runAsync(() => FacilityContext.instance
+            .col(WeeklySubmissionService.colRequests)
+            .doc(_w)
+            .update({'finalReminderAt': null}));
+        await t.runAsync(_settle);
+        await open(t, const HomeScreen(), Size(w, 1200));
+        expect(find.byKey(const Key('homeWeekly')), findsOneWidget);
+        expect(find.byKey(const Key('homeWeeklyUnsubmitted')), findsNothing);
+        await leave(t);
+        WeeklySubmissionService.now = _sun22;
+        await t.runAsync(() => FacilityContext.instance
+            .col(WeeklySubmissionService.colRequests)
+            .doc(_w)
+            .update({'finalReminderAt': DateTime(2026, 12, 13, 18)}));
+        await t.runAsync(_settle);
         await t.runAsync(() => _enable(false));
       });
 
@@ -356,6 +386,101 @@ void main() {
       expect(find.text('知らせを送り直しました（1通）'), findsOneWidget);
       await leave(t);
       await t.runAsync(() => _enable(false));
+    });
+
+    testWidgets('人数が 0 でも、使う設定の間はホームに出す。使わない設定で承認待ちも無ければ出さない', (t) async {
+      // 記録の無い週（12/21〜）を依頼の対象にする。期日（12/20 21:00）の前
+      WeeklySubmissionService.now = () => DateTime(2026, 12, 19, 20);
+      await t.runAsync(() async {
+        await svc.showWeek('2026-W52');
+        await _settle();
+      });
+      expect(svc.weekKey, svc.targetWeekKey);
+      await open(t, const HomeScreen(), const Size(390, 1200));
+      expect(find.byKey(const Key('homeWeekly')), findsNothing, reason: '使わない設定・承認待ちなし');
+      await leave(t);
+      await t.runAsync(() => _enable(true));
+      await open(t, const HomeScreen(), const Size(390, 1200));
+      expect(t.takeException(), isNull);
+      expect(t.widget<Text>(find.byKey(const Key('homeWeeklyText'))).data,
+          '来週の予定：提出 0/4名・承認待ち 0名');
+      expect(find.byKey(const Key('homeWeeklyUnsubmitted')), findsNothing, reason: '期日の前');
+      expect(find.byKey(const Key('homeWeeklyPendingApproval')), findsNothing);
+      await leave(t);
+      await t.runAsync(() async {
+        await _enable(false);
+        WeeklySubmissionService.now = _sun22;
+        await svc.showWeek(_w);
+        await _settle();
+      });
+      expect(svc.weekKey, _w);
+    });
+
+    testWidgets('週を渡して開くとその週を出し、閉じると依頼の対象の週に戻る', (t) async {
+      await open(t, const WeeklySubmissionScreen(weekKey: '2026-W50'), const Size(820, 2400));
+      await t.runAsync(_settle);
+      await _ms(t, 200);
+      expect(svc.weekKey, '2026-W50');
+      expect(find.byKey(const Key('weeklyLate_k-late')), findsNothing, reason: '前の週の記録は無い');
+      await leave(t);
+      await t.runAsync(_settle);
+      await _ms(t, 200);
+      expect(svc.weekKey, _w);
+    });
+
+    testWidgets('週間利用計画の上に「保護者の提出状況」「申請の承認」。表示している週を開く', (t) async {
+      await t.runAsync(() => _enable(true));
+      await open(t, const WeeklyScheduleScreen(), const Size(390, 1400));
+      await t.runAsync(_settle);
+      await _ms(t, 400);
+      expect(t.takeException(), isNull);
+      expect(find.byKey(const Key('planWeeklyEntries')), findsOneWidget);
+      checkTapTargets(t, find.byKey(const Key('planWeeklyEntries')));
+      for (final k in ['planWeeklySubmissions', 'planWeeklyApproval']) {
+        expect(t.getSize(find.byKey(Key(k))).height, greaterThanOrEqualTo(48));
+      }
+      await t.tap(find.byKey(const Key('planWeeklyApproval')));
+      await t.runAsync(_settle);
+      await _ms(t, 800);
+      expect(find.byType(WeeklyApprovalScreen), findsOneWidget);
+      // 週間利用計画は実の時計で来週を開く。その週を開いている
+      final planWeek = WeekUtil.weekKeyFromDate(
+          WeekUtil.nextWeekStart(WeekUtil.weekStartFromDate(DateTime.now())));
+      expect(svc.weekKey, planWeek);
+      await leave(t);
+      await t.runAsync(_settle);
+      await _ms(t, 200);
+      expect(svc.weekKey, _w, reason: '閉じたら依頼の対象の週に戻る');
+      await t.runAsync(() => _enable(false));
+    });
+
+    testWidgets('週間利用計画: 人数は依頼の対象の週を表示しているときに出す', (t) async {
+      await t.runAsync(() => _enable(true));
+      await t.pumpWidget(MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const Scaffold(body: WeeklyRequestButtons(weekKey: _w))));
+      await _ms(t, 400);
+      expect(t.widget<Text>(find.byKey(const Key('planWeeklySubmissionsText'))).data,
+          '保護者の提出状況　提出 2/4名・未提出 2名');
+      expect(t.widget<Text>(find.byKey(const Key('planWeeklyApprovalText'))).data,
+          '申請の承認　承認待ち 2名');
+      await t.pumpWidget(MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const Scaffold(body: WeeklyRequestButtons(weekKey: '2026-W50'))));
+      await _ms(t, 400);
+      expect(t.widget<Text>(find.byKey(const Key('planWeeklySubmissionsText'))).data, '保護者の提出状況');
+      expect(t.widget<Text>(find.byKey(const Key('planWeeklyApprovalText'))).data, '申請の承認');
+      await leave(t);
+      await t.runAsync(() => _enable(false));
+    });
+
+    testWidgets('当日の確認を使わない設定で記録も無ければ、当日の確認の帯は出さない', (t) async {
+      await t.pumpWidget(MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const Scaffold(body: PickupConfirmBanner(keyPrefix: 'x'))));
+      await _ms(t, 200);
+      expect(find.byKey(const Key('xPickupConfirm')), findsNothing);
+      await leave(t);
     });
 
     testWidgets('前の週に切り替えられる。来週より先には進めない', (t) async {

@@ -17,6 +17,7 @@ import 'package:linkday_app/models/pickup_confirmation.dart';
 import 'package:linkday_app/screens/customer_edit_screen.dart';
 import 'package:linkday_app/screens/home_screen.dart';
 import 'package:linkday_app/screens/line_automation_screen.dart';
+import 'package:linkday_app/screens/next_day_booking_screen.dart';
 import 'package:linkday_app/screens/pickup_confirm_screen.dart';
 import 'package:linkday_app/screens/transport_screen.dart';
 import 'package:linkday_app/services/attendance_service.dart';
@@ -397,6 +398,33 @@ void main() {
         expect(text, contains('自動で外していません'));
         expect(t.getSize(find.byKey(const Key('transportDayCancel'))).height,
             greaterThanOrEqualTo(48));
+        // 当日の確認の一覧を開く帯（2026-12-11）
+        expect(find.byKey(const Key('transportTodayPickupConfirm')), findsOneWidget);
+        expect(t.getSize(find.byKey(const Key('transportTodayPickupConfirm'))).height,
+            greaterThanOrEqualTo(48));
+        checkTapTargets(t, find.byKey(const Key('transportTodayPickupConfirm')));
+        await t.tap(find.byKey(const Key('transportTodayPickupConfirm')));
+        await _ms(t, 800);
+        expect(find.byType(PickupConfirmScreen), findsOneWidget);
+        await leave(t);
+      });
+
+      testWidgets('幅 $w: 翌日予約選択から当日の確認の一覧を開ける', (t) async {
+        await open(t, NextDayBookingScreen(initialDate: DateTime.now().add(const Duration(days: 1))),
+            Size(w, 1200));
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 120)));
+        await _ms(t, 600);
+        expect(t.takeException(), isNull);
+        final svc = PickupConfirmService.instance;
+        expect(find.byKey(const Key('nextDayPickupConfirm')), findsOneWidget);
+        expect(find.descendant(
+                of: find.byKey(const Key('nextDayPickupConfirm')),
+                matching: find.text('電話待ち ${svc.phoneWaitCount}名')),
+            findsOneWidget);
+        checkTapTargets(t, find.byKey(const Key('nextDayPickupConfirm')));
+        await t.tap(find.byKey(const Key('nextDayPickupConfirm')));
+        await _ms(t, 800);
+        expect(find.byType(PickupConfirmScreen), findsOneWidget);
         await leave(t);
       });
 

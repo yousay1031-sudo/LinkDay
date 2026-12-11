@@ -19,9 +19,7 @@ import 'attendance_screen.dart';
 import 'grade_check_screen.dart';
 import 'line_automation_screen.dart';
 import '../services/line_service.dart';
-import '../services/pickup_confirm_service.dart';
 import '../services/weekly_submission_service.dart';
-import 'pickup_confirm_screen.dart';
 import 'weekly_approval_screen.dart';
 import 'weekly_submission_screen.dart';
 import 'daily_journal_screen.dart';
@@ -36,6 +34,7 @@ import '../widgets/motion/app_spinner.dart';
 import '../widgets/motion/press_scale.dart';
 import '../widgets/motion/staggered.dart';
 import '../widgets/logout_flow.dart';
+import '../widgets/request_entries.dart';
 
 /// メニュー項目データクラス
 class _MenuItem {
@@ -743,30 +742,20 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
 
             // 段3-C: 当日の確認（電話待ち・当日の中止の人数）。使う設定か、記録があるときだけ出す
-            ListenableBuilder(
-              listenable: Listenable.merge(
-                  [PickupConfirmService.instance, LineService.instance]),
-              builder: (context, _) => _buildPickupConfirm(context, padding),
+            PickupConfirmBanner(
+              keyPrefix: 'home',
+              margin: EdgeInsets.fromLTRB(padding, 0, padding, 4),
             ),
 
-            // 段3-A: 週の入力の未提出（最後の再送のあと・期日のあとも未提出のとき。LINE では職員に送らない）
+            // 段3-A・B: 来週の予定の提出と承認待ち（2026-12-11 に 1 本にまとめた）。
+            // 週の依頼を使う設定の間は、人数が 0 でも出す。未提出が期日（最後の再送）を過ぎたら赤
             ListenableBuilder(
               listenable: Listenable.merge([
                 WeeklySubmissionService.instance,
                 LineService.instance,
                 CustomerService.instance,
               ]),
-              builder: (context, _) => _buildWeeklyUnsubmitted(context, padding),
-            ),
-
-            // 段3-B: 週の申請の承認待ち（いるときだけ）
-            ListenableBuilder(
-              listenable: Listenable.merge([
-                WeeklySubmissionService.instance,
-                LineService.instance,
-                CustomerService.instance,
-              ]),
-              builder: (context, _) => _buildWeeklyPendingApproval(context, padding),
+              builder: (context, _) => _buildWeeklyStatus(context, padding),
             ),
 
             // グリッドメニュー
@@ -845,104 +834,18 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 週の申請（段3-B）: 「承認待ち N名」。押すと承認の画面。0 名なら出さない
-  Widget _buildWeeklyPendingApproval(BuildContext context, double padding) {
+  /// 来週の予定（段3-A・B）: 「来週の予定：提出 12/39名・承認待ち 3名」。押すと週の提出状況。
+  /// 承認待ちがいれば右に「承認へ」。週の依頼を使う設定の間は人数が 0 でも出す。
+  /// 使わない設定では出さない（承認待ちが残っていれば出す）。最後の再送のあと・期日のあとも
+  /// 未提出がいれば赤にして「未提出 N名」
+  Widget _buildWeeklyStatus(BuildContext context, double padding) {
     final svc = WeeklySubmissionService.instance;
-    final n = svc.weekKey == svc.targetWeekKey ? svc.pendingApprovalCount : 0;
-    if (n == 0) return const SizedBox.shrink();
-    return Padding(
-      padding: EdgeInsets.fromLTRB(padding, 0, padding, 4),
-      child: Material(
-        color: AppColors.info.withValues(alpha: 0.06),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: AppColors.info.withValues(alpha: 0.4)),
-        ),
-        child: InkWell(
-          key: const Key('homeWeeklyPendingApproval'),
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => Navigator.push(context,
-              MaterialPageRoute<void>(builder: (_) => const WeeklyApprovalScreen())),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(children: [
-                const Icon(Icons.fact_check_outlined, size: 18, color: AppColors.info),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text('来週の予定の申請 承認待ち $n名',
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                ),
-                const Icon(Icons.chevron_right, color: AppColors.info),
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 週の入力（段3-A）: 「来週の予定 未提出 N名」。押すと週の提出状況。0 名・出す時期でなければ出さない
-  Widget _buildWeeklyUnsubmitted(BuildContext context, double padding) {
-    final n = WeeklySubmissionService.instance.homeUnsubmittedCount;
-    if (n == 0) return const SizedBox.shrink();
-    return Padding(
-      padding: EdgeInsets.fromLTRB(padding, 0, padding, 4),
-      child: Material(
-        color: AppColors.error.withValues(alpha: 0.06),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: AppColors.error.withValues(alpha: 0.4)),
-        ),
-        child: InkWell(
-          key: const Key('homeWeeklyUnsubmitted'),
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => Navigator.push(context,
-              MaterialPageRoute<void>(builder: (_) => const WeeklySubmissionScreen())),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Row(children: [
-                const Icon(Icons.date_range_outlined, size: 18, color: AppColors.error),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text('来週の予定 未提出 $n名',
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                ),
-                const Icon(Icons.chevron_right, color: AppColors.error),
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 当日の確認（段3-C）: 「電話待ち N名」「当日の中止 N名」。押すと当日の確認の一覧
-  Widget _buildPickupConfirm(BuildContext context, double padding) {
-    final svc = PickupConfirmService.instance;
-    final wait = svc.phoneWaitCount;
-    final cancelled = svc.cancelledCount;
-    if (!svc.enabled && wait == 0 && cancelled == 0) return const SizedBox.shrink();
-    final alert = wait > 0 || cancelled > 0;
-    final color = alert ? AppColors.error : AppColors.info;
-    Widget mark(String keyName, String text, bool on) => Container(
-          key: Key(keyName),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(
-            color: on ? AppColors.error.withValues(alpha: 0.12) : Colors.transparent,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(
-                color: (on ? AppColors.error : AppColors.onSurfaceVariant)
-                    .withValues(alpha: 0.5)),
-          ),
-          child: Text(text,
-              style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: on ? AppColors.error : AppColors.onSurfaceVariant)),
-        );
+    if (!svc.showEntries) return const SizedBox.shrink();
+    // 提出状況・承認の画面で別の週を見ている間は、人数を出さない（閉じると来週に戻る）
+    final c = svc.weekKey == svc.targetWeekKey ? svc.counts : null;
+    final overdue = svc.homeUnsubmittedCount;
+    final pending = c?.pending ?? 0;
+    final color = overdue > 0 ? AppColors.error : AppColors.info;
     return Padding(
       padding: EdgeInsets.fromLTRB(padding, 0, padding, 4),
       child: Material(
@@ -952,16 +855,16 @@ class _HomeScreenState extends State<HomeScreen> {
           side: BorderSide(color: color.withValues(alpha: 0.4)),
         ),
         child: InkWell(
-          key: const Key('homePickupConfirm'),
+          key: const Key('homeWeekly'),
           borderRadius: BorderRadius.circular(12),
           onTap: () => Navigator.push(context,
-              MaterialPageRoute<void>(builder: (_) => const PickupConfirmScreen())),
+              MaterialPageRoute<void>(builder: (_) => const WeeklySubmissionScreen())),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
               child: Row(children: [
-                Icon(Icons.fact_check_outlined, size: 18, color: color),
+                Icon(Icons.date_range_outlined, size: 18, color: color),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Wrap(
@@ -969,12 +872,41 @@ class _HomeScreenState extends State<HomeScreen> {
                     runSpacing: 4,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Text('当日の確認', style: TextStyle(fontWeight: FontWeight.w700)),
-                      mark('homePhoneWait', '電話待ち $wait名', wait > 0),
-                      mark('homeDayCancel', '当日の中止 $cancelled名', cancelled > 0),
+                      Text(
+                        c == null
+                            ? '来週の予定の提出状況'
+                            : '来週の予定：提出 ${c.submitted}/${c.requested}名・承認待ち ${c.pending}名',
+                        key: const Key('homeWeeklyText'),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      if (overdue > 0)
+                        Container(
+                          key: const Key('homeWeeklyUnsubmitted'),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppColors.error.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: AppColors.error.withValues(alpha: 0.5)),
+                          ),
+                          child: Text('未提出 $overdue名',
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, color: AppColors.error)),
+                        ),
                     ],
                   ),
                 ),
+                if (pending > 0)
+                  TextButton(
+                    key: const Key('homeWeeklyPendingApproval'),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      foregroundColor: AppColors.info,
+                      textStyle: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    onPressed: () => Navigator.push(context,
+                        MaterialPageRoute<void>(builder: (_) => const WeeklyApprovalScreen())),
+                    child: const Text('承認へ'),
+                  ),
                 Icon(Icons.chevron_right, color: color),
               ]),
             ),
