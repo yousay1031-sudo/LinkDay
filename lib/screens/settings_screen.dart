@@ -85,6 +85,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     '運営時間': 'hours',
     '送迎': 'dropoff',
     'お迎えの便': 'trips',
+    '運転日誌': 'drivingLog',
     '学校の下校時刻': 'schoolTimes',
     '業務日誌の内容の選択肢': 'journal',
     'LINE応募の受付時間': 'slotTtl',
@@ -712,6 +713,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       case 'trips':
         return 'まとめる幅 ${s.tripWindowMinutes}分・待たせてよい ${s.maxWaitMinutes}分'
             '・次に出るまで ${s.vehicleTurnaroundMinutes}分・1台 ${s.maxTripsPerVehicle}便まで';
+      case 'drivingLog':
+        return s.drivingLogEnabled
+            ? '運転日誌：使う（確かめる差 ${s.odometerJumpKm}km）'
+            : '運転日誌：使わない';
       case 'schoolTimes':
         return '学校 ${SchoolService.instance.allSchoolNames().length}校';
       case 'journal':
@@ -781,6 +786,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _buildDropoffSection(),
                   const SizedBox(height: 16),
                   _buildPickupTripsSection(),
+                  const SizedBox(height: 16),
+                  _buildDrivingLogSection(),
                   const SizedBox(height: 16),
                   _buildSchoolTimesSection(),
                   const SizedBox(height: 16),
@@ -954,6 +961,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 },
               ),
             ],
+          ),
+          // 運転日誌を使っている間は、車の番号で前回のメーターの数字をつないでいる
+          ListenableBuilder(
+            listenable: SettingsService.instance,
+            builder: (context, _) => SettingsService.instance
+                    .getSettings()
+                    .drivingLogEnabled
+                ? const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text(
+                      '運転日誌を使っている間は、車の並べ替えや、台数を減らすことはしないでください。'
+                      '日誌は「何台目の車か」で前回のメーターの数字をつないでいるため、続きが崩れます。'
+                      '名前を直すのはかまいません（直したあとの日誌から新しい名前になります）。',
+                      key: Key('settingsVehicleOrderNote'),
+                      style: TextStyle(fontSize: 12, color: AppColors.warning),
+                    ),
+                  )
+                : const SizedBox.shrink(),
           ),
           const SizedBox(height: 12),
           // ガード: コントローラ数と _vehicleCount が一致しない瞬間があっても
@@ -1325,6 +1350,61 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ]),
         ],
+      ),
+    );
+  }
+
+  // ── セクション: 運転日誌（2026-12-13）──────────────────────────
+
+  /// 使うか（ホームの入口・送迎計画の「この便の日誌」を出す）と、メーターの差の目安。押した時点で保存する
+  Widget _buildDrivingLogSection() {
+    return _SectionCard(
+      fold: _fold,
+      title: '運転日誌',
+      icon: Icons.speed,
+      child: ListenableBuilder(
+        listenable: SettingsService.instance,
+        builder: (context, _) {
+          final s = SettingsService.instance.getSettings();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                key: const Key('settingsDrivingLogEnabled'),
+                contentPadding: EdgeInsets.zero,
+                visualDensity: VisualDensity.standard,
+                title: const Text('運転日誌を使う'),
+                subtitle: Text(s.drivingLogEnabled
+                    ? 'ホームと送迎計画のルートに、運転日誌の入口を出します'
+                    : '使わない（ホームにも送迎計画にも入口を出しません）'),
+                value: s.drivingLogEnabled,
+                onChanged: (v) async {
+                  final ok = await _saveWithStaff(
+                      () => SettingsService.instance.updateDrivingLog(enabled: v));
+                  if (!ok || !mounted) return;
+                  _showSnack(v ? '運転日誌を「使う」にしました' : '運転日誌を「使わない」にしました',
+                      AppColors.success);
+                },
+              ),
+              _tripNumberRow(
+                id: 'odometerJump',
+                title: '前回からの差がこれを超えたら確かめる',
+                help: '帰社のときに入れたメーターの数字が、前回からこれより大きく増えていたら、'
+                    '数字を確かめる画面を出します（保存はできます）',
+                value: s.odometerJumpKm,
+                unit: 'km',
+                range: AppSettings.odometerJumpRange,
+                save: (v) => SettingsService.instance.updateDrivingLog(odometerJumpKm: v),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '「使わない」にしても、記録した日誌は消しません。'
+                '車は「何台目の車か」で見分けるので、使っている間は車両管理で車の並べ替えをしないでください。',
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

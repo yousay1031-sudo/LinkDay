@@ -33,5 +33,8 @@ export function buildDemoSettings() {
     maxWaitMinutes: 15,
     vehicleTurnaroundMinutes: 40,
     maxTripsPerVehicle: 2,
+    // 運転日誌（2026-12-13）。検証では「使う」（ホームと送迎計画のルートに入口が出る）
+    drivingLogEnabled: true,
+    odometerJumpKm: 100,
   };
 }

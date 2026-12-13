@@ -32,6 +32,7 @@ import '../widgets/motion/staggered.dart';
 import '../widgets/motion/state_switcher.dart';
 import '../widgets/motion/success_feedback.dart';
 import '../widgets/skeletons/screen_skeletons.dart';
+import 'driving_log_screen.dart';
 import 'settings_screen.dart';
 import 'transport_map_screen.dart';
 import '../widgets/request_entries.dart';
@@ -2550,6 +2551,37 @@ class _TransportScreenState extends State<TransportScreen>
   // ── カードフッター ───────────────────────────────────────────
 
   Widget _buildRouteCardFooter(TransportVehicleRoute route) {
+    // 運転日誌（2026-12-13）: 使う設定のときだけ「この便の日誌」を出す
+    if (!SettingsService.instance.getSettings().drivingLogEnabled) {
+      return _buildRouteCardFooterRow(route);
+    }
+    final id = TransportPlanService.docIdOf(
+        route.dateKey, route.vehicleIndex, route.transportType,
+        trip: route.trip);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildRouteCardFooterRow(route),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: OutlinedButton.icon(
+            key: Key('transportDrivingLog_${route.id}'),
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => DrivingLogScreen(
+                initialDate: DateTime.tryParse(route.dateKey),
+                focusId: id,
+              ),
+            )),
+            icon: const Icon(Icons.speed, size: 18),
+            label: const Text('この便の日誌（出発・帰社）'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRouteCardFooterRow(TransportVehicleRoute route) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
       child: Row(

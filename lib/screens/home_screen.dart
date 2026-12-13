@@ -23,6 +23,7 @@ import '../services/weekly_submission_service.dart';
 import 'weekly_approval_screen.dart';
 import 'weekly_submission_screen.dart';
 import 'daily_journal_screen.dart';
+import 'driving_log_screen.dart';
 import 'next_day_booking_screen.dart';
 import 'customer_management_screen.dart';
 import 'settings_screen.dart';
@@ -249,6 +250,21 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   ];
 
+  /// 運転日誌（2026-12-13）。設定の「運転日誌を使う」のときだけ、送迎計画の次に出す
+  /// （使っていない事業所のホームを増やさない）
+  static const _MenuItem _drivingLogItem = _MenuItem(
+    title: '運転日誌',
+    icon: Icons.speed,
+    color: Color(0xFF455A64),
+    route: '/driving-log',
+  );
+
+  List<_MenuItem> get _visibleMenuItems {
+    if (!SettingsService.instance.getSettings().drivingLogEnabled) return _menuItems;
+    final i = _menuItems.indexWhere((m) => m.route == '/transport') + 1;
+    return [..._menuItems.take(i), _drivingLogItem, ..._menuItems.skip(i)];
+  }
+
   /// 画面幅に応じたグリッド列数を返す
   int _getColumnCount(double width) {
     if (width >= 1280) return 4;
@@ -303,6 +319,14 @@ class _HomeScreenState extends State<HomeScreen> {
       Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => const NextDayBookingScreen()),
+      );
+      return;
+    }
+    // 運転日誌（2026-12-13）
+    if (item.route == '/driving-log') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const DrivingLogScreen()),
       );
       return;
     }
@@ -774,13 +798,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     mainAxisSpacing: 12,
                     mainAxisExtent: columnCount == 1 ? 80 : 132,
                   ),
-                  itemCount: _menuItems.length,
+                  itemCount: _visibleMenuItems.length,
                   itemBuilder: (context, index) {
                     return StaggeredItem(
                       index: index,
-                      total: _menuItems.length,
+                      total: _visibleMenuItems.length,
                       child: _buildMenuCard(
-                          context, _menuItems[index], columnCount),
+                          context, _visibleMenuItems[index], columnCount),
                     );
                   },
                 ),

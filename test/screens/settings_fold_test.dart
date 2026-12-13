@@ -74,7 +74,9 @@ void main() {
       expect(summary(t, 'slotTtl'), contains('時間で締め切り'));
       expect(summary(t, 'lineAuto'), startsWith('自動送信：'));
       expect(summary(t, 'appInfo'), contains('データストレージ'));
-      expect(find.byType(Card), findsNWidgets(12));
+      // 運転日誌の欄（2026-12-13）で 13
+      expect(summary(t, 'drivingLog'), startsWith('運転日誌：'));
+      expect(find.byType(Card), findsNWidgets(13));
       checkTapTargets(t, find.byType(SettingsScreen));
       // 見出しの高さは 48 以上
       expect(t.getSize(find.byKey(const ValueKey('fold_hours'))).height,

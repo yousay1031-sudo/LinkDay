@@ -18,6 +18,7 @@ import { buildDemoAttendance } from './dummy_attendance.mjs';
 import { buildDemoTransport } from './dummy_transport.mjs';
 import { buildDemoSettings } from './dummy_settings.mjs';
 import { buildDemoJournals } from './dummy_journals.mjs';
+import { buildDemoDrivingLogs } from './dummy_driving_logs.mjs';
 import { buildDemoPlans } from './dummy_plans.mjs';
 import { buildDemoSchools, buildDemoDayChoices } from './dummy_schools.mjs';
 
@@ -317,6 +318,33 @@ if (dataMode === 'empty') {
     if (ok) journalCreated++;
   }
   console.log(`[seed] 業務日誌: 新規 ${journalCreated} 件 / 既存 ${journals.length - journalCreated} 件`);
+
+  // ── 運転日誌（2026-12-13）: 今日（迎え 2 台・手で始めた送り）と今月の前の日。無いときだけ作る
+  const drive = buildDemoDrivingLogs(now);
+  let driveCreated = 0;
+  for (const l of drive.logs) {
+    const ok = await createIfMissing(
+      `facilities/${FACILITY_ID}/drivingLogs/${l.id}`,
+      { ...toFsFields(l.data), ...audit, createdAt: { timestampValue: new Date().toISOString() } },
+      `運転日誌 ${l.id} の投入`
+    );
+    if (ok) driveCreated++;
+  }
+  for (const e of drive.edits) {
+    await createIfMissing(
+      `facilities/${FACILITY_ID}/drivingLogs/${e.path}`,
+      { ...toFsFields(e.data), ...audit, createdAt: { timestampValue: new Date().toISOString() } },
+      `運転日誌の直しの記録 ${e.path} の投入`
+    );
+  }
+  for (const o of drive.odometers) {
+    await createIfMissing(
+      `facilities/${FACILITY_ID}/vehicleOdometers/${o.id}`,
+      { ...toFsFields(o.data), ...audit },
+      `前回のメーター ${o.id} の投入`
+    );
+  }
+  console.log(`[seed] 運転日誌: 新規 ${driveCreated} 件 / 既存 ${drive.logs.length - driveCreated} 件`);
 
   // ── 個別支援計画（ステップ3）: 作成年月日をずらした計画。無いときだけ作る
   const plans = buildDemoPlans(now);

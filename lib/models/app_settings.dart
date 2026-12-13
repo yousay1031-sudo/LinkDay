@@ -106,6 +106,17 @@ class AppSettings {
   /// → schools/{id}.offsetMinutes）。お迎えの時刻 = 下校時刻 + この分
   int pickupAfterDismissalMinutes;
 
+  /// 運転日誌を使うか（2026-12-13。既定は使わない）。使わない事業所では、ホームの入口・
+  /// 送迎計画のルートの「この便の日誌」を出さない（画面をうるさくしない）
+  bool drivingLogEnabled;
+
+  /// 運転日誌: 前回からの差がこれを超えたら確かめる（km）
+  int odometerJumpKm;
+
+  static const int defaultOdometerJumpKm = 100;
+  static const ({int min, int max, int step}) odometerJumpRange =
+      (min: 10, max: 1000, step: 10);
+
   static const int defaultPickupAfterDismissalMinutes = 10;
   static const ({int min, int max, int step}) pickupAfterDismissalRange =
       (min: 0, max: 90, step: 5);
@@ -155,7 +166,11 @@ class AppSettings {
     int? maxTripsPerVehicle,
     this.dropLongWaitTrips = false,
     int? pickupAfterDismissalMinutes,
-  })  : pickupAfterDismissalMinutes = clampTo(pickupAfterDismissalMinutes,
+    this.drivingLogEnabled = false,
+    int? odometerJumpKm,
+  })  : odometerJumpKm =
+            clampTo(odometerJumpKm, odometerJumpRange, defaultOdometerJumpKm),
+        pickupAfterDismissalMinutes = clampTo(pickupAfterDismissalMinutes,
             pickupAfterDismissalRange, defaultPickupAfterDismissalMinutes),
         tripWindowMinutes =
             clampTo(tripWindowMinutes, tripWindowRange, defaultTripWindowMinutes),
@@ -215,6 +230,8 @@ class AppSettings {
       maxTripsPerVehicle: maxTripsPerVehicle,
       dropLongWaitTrips: dropLongWaitTrips,
       pickupAfterDismissalMinutes: pickupAfterDismissalMinutes,
+      drivingLogEnabled: drivingLogEnabled,
+      odometerJumpKm: odometerJumpKm,
     );
   }
 
@@ -361,6 +378,8 @@ class AppSettings {
         'maxTripsPerVehicle': maxTripsPerVehicle,
         'dropLongWaitTrips': dropLongWaitTrips,
         'pickupAfterDismissalMinutes': pickupAfterDismissalMinutes,
+        'drivingLogEnabled': drivingLogEnabled,
+        'odometerJumpKm': odometerJumpKm,
       };
 
   factory AppSettings.fromFirestore(Map<String, dynamic> d) {
@@ -401,6 +420,9 @@ class AppSettings {
       dropLongWaitTrips: d['dropLongWaitTrips'] == true,
       // 項目の無い設定（2026-12-05 より前）は既定値（10 分）
       pickupAfterDismissalMinutes: _intOrNull(d['pickupAfterDismissalMinutes']),
+      // 項目の無い設定（2026-12-13 より前）は「使わない」・既定値（100km）
+      drivingLogEnabled: d['drivingLogEnabled'] == true,
+      odometerJumpKm: _intOrNull(d['odometerJumpKm']),
     );
   }
 

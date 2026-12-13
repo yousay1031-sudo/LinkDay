@@ -204,6 +204,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, '事業所情報');
     debugPrint('[SettingsService] facility updated: $name');
@@ -242,6 +244,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, '車両');
     debugPrint('[SettingsService] vehicles updated: count=$count');
@@ -279,6 +283,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, '運営時間');
     debugPrint('[SettingsService] operating hours updated');
@@ -313,6 +319,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, '事業所の位置');
     debugPrint('[SettingsService] geocode saved: $lat, $lng');
@@ -349,6 +357,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, 'LINE応募の受付時間');
     debugPrint('[SettingsService] slotTtlHours updated: ${updated.slotTtlHours}');
@@ -393,6 +403,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, '管理者 LINE userId');
     // 生の userId はログに出さない（設定有無のみ）
@@ -442,6 +454,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, '空き枠通知');
     debugPrint('[SettingsService] vacancy notice updated: deadline=$safeDeadline');
@@ -475,6 +489,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, '業務日誌の内容の選択肢');
   }
@@ -507,6 +523,8 @@ class SettingsService extends ChangeNotifier {
       maxTripsPerVehicle: current.maxTripsPerVehicle,
       dropLongWaitTrips: current.dropLongWaitTrips,
       pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
+      drivingLogEnabled: current.drivingLogEnabled,
+      odometerJumpKm: current.odometerJumpKm,
     );
     await _save(updated, '帰りのお送り');
   }
@@ -543,6 +561,18 @@ class SettingsService extends ChangeNotifier {
       'pickupAfterDismissalMinutes': minutes,
     });
     await _save(updated, '下校から迎えに行くまで');
+  }
+
+  /// 運転日誌（2026-12-13）: 使うか・前回からの差の目安（km）。担当者が必要。省略した項目は今のまま
+  Future<void> updateDrivingLog({bool? enabled, int? odometerJumpKm}) async {
+    final current = getSettings();
+    final updated = AppSettings.fromFirestore({
+      ...current.toFirestoreData(),
+      'updatedAt': null,
+      if (enabled != null) 'drivingLogEnabled': enabled,
+      if (odometerJumpKm != null) 'odometerJumpKm': odometerJumpKm,
+    });
+    await _save(updated, '運転日誌');
   }
 
   /// "HH:mm" 形式として妥当か
