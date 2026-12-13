@@ -35,6 +35,18 @@ select, input[type="time"] { min-height: 48px; font-size: 16px; padding: 4px 8px
 .hmbox { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; font-size: 16px; }
 .hmbox .hmlabel { margin-right: 2px; }
 select.hm { flex: 0 0 auto; min-width: 5.5em; text-align: center; }
+/* お迎え場所（2026-12-13）: 押して切り替える。幅が足りなければ折り返す */
+.placebox { flex: 1 1 100%; }
+.placebox .hmlabel { font-size: 15px; color: var(--muted); margin: 2px 0; }
+.places { display: flex; flex-wrap: wrap; gap: 6px; }
+.places button { flex: 1 1 auto; min-height: 48px; min-width: 6em; font-size: 16px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: #212121; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.3; }
+.places button.on { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 700; }
+.places small.usual { font-size: 12px; font-weight: 400; opacity: 0.9; }
+.placefix { flex: 1 1 100%; display: flex; gap: 8px; align-items: center; font-size: 16px; }
+.placefix .hmlabel { color: var(--muted); font-size: 15px; }
+td .place { font-size: 15px; color: var(--muted); }
+td .place.diff { color: var(--red); }
+td .place .difftag { margin-left: 6px; font-size: 13px; border: 1px solid var(--red); border-radius: 999px; padding: 0 8px; }
 button.primary, button.secondary { display: block; width: 100%; min-height: 52px; font-size: 17px; border-radius: 10px; margin: 12px 0; }
 button.primary { background: var(--blue); color: #fff; border: none; font-weight: 700; }
 button.primary:disabled { opacity: 0.5; }

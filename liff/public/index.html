@@ -26,7 +26,7 @@
       <p><strong id="weekRange"></strong></p>
       <p id="deadline"></p>
       <p id="late" class="warn" hidden>期日を過ぎています。送ることはできますが、期日のあとに届いたものとして施設に伝わります。</p>
-      <p class="hint">日ごとに「使う」「使わない」を選んでください。使う日は、その日の時間割（何時間目まで授業があるか）か、お迎えの時刻を選んでください。</p>
+      <p class="hint">日ごとに「使う」「使わない」を選んでください。使う日は、その日の時間割（何時間目まで授業があるか）か、お迎えの時刻を選んでください。お迎え場所を選べるお子さまは、日ごとに選べます（最初は「いつも」の場所です）。</p>
       <!-- きょうだいがいるときだけ出す（児童が 1 人なら、名前の右の「先週と同じにする」だけ） -->
       <button id="allLastWeek" type="button" class="secondary" hidden>きょうだい全員を先週と同じにする</button>
       <div id="children"></div>
@@ -44,6 +44,7 @@
 
     <div id="done" class="view" hidden>
       <p id="doneText"></p>
+      <div id="doneList"></div>
       <p class="hint">期日までは、何度でも直せます。</p>
       <button id="again" type="button" class="secondary">もう一度直す</button>
       <button id="close" type="button" class="secondary">閉じる</button>

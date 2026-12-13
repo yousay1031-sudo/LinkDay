@@ -10,6 +10,9 @@
  *    期日を過ぎた入力も受け付けて「遅れ」と記録する。対象の週が始まったら受け付けない。
  *  - 職員の手での送り直し（Callable）: 所属を確かめ、保護者 1 人につき 1 日 1 回まで。
  *  - 設定の「自動送信を使う」と「週の依頼を使う」の両方が入っていなければ、何も送らない。
+ *  - お迎え場所（2026-12-13）: 使う日ごとに、その児童に登録してある場所の番号か「お迎えなし」を受け取る。
+ *    ページへ渡すのは番号と呼び名だけ（住所・座標は渡さない）。登録の無い番号は断る。
+ *    場所の無い申請（古い入力ページ）は今までどおり受け付け、「指定なし」とする（保存しない）。
  *
  * 生の LINE の ID は lineContacts からだけ読み、記録には連絡先の印だけを書く。
  */
@@ -101,6 +104,56 @@ export interface Child {
   school: string | null;
   grade: string | null;
   regularDays: number[];
+  /** 登録してあるお迎え場所（番号と呼び名だけ。入力ページの児童だけが持つ） */
+  places?: PlaceOption[];
+  /** ふだんのお迎え先（番号・お迎えなし。場所も無ければ null） */
+  usual?: PickupValue | null;
+}
+
+/** お迎え場所の値（場所の番号 = customers の transportLocations の番号。'none' はお迎えなし） */
+export type PickupValue = number | 'none';
+export const PICKUP_NONE = 'none';
+export const PICKUP_NONE_LABEL = 'お迎えなし（自分で来ます）';
+
+export interface PlaceOption {
+  index: number;
+  /** 呼び名（空なら「場所1」のように番号で） */
+  label: string;
+}
+
+/** 児童の登録してある場所（住所のある欄だけ。呼び名が空なら「場所N」）。住所・座標は持たない */
+export function placesOf(x: Record<string, unknown>): PlaceOption[] {
+  const list = Array.isArray(x.transportLocations) ? (x.transportLocations as unknown[]) : [];
+  const out: PlaceOption[] = [];
+  list.forEach((l, i) => {
+    if (l === null || typeof l !== 'object') return;
+    const o = l as Record<string, unknown>;
+    if (str(o.address) === null) return;
+    out.push({index: i, label: str(o.label) ?? `場所${i + 1}`});
+  });
+  return out;
+}
+
+/** ふだんのお迎え先（アプリの Customer.usualPickup と同じ。決まっていなければ最初の場所） */
+export function usualOf(x: Record<string, unknown>, places: PlaceOption[]): PickupValue | null {
+  if (x.usualNoPickup === true) return PICKUP_NONE;
+  const i = x.usualPickupIndex;
+  if (typeof i === 'number' && places.some((p) => p.index === i)) return i;
+  return places.length > 0 ? places[0].index : null;
+}
+
+/** 値の呼び名（知らせの文・記録の写し） */
+export function pickupLabelOf(places: PlaceOption[], v: PickupValue): string {
+  if (v === PICKUP_NONE) return PICKUP_NONE_LABEL;
+  return places.find((p) => p.index === v)?.label ?? `場所${v + 1}`;
+}
+
+/** 受け取った値を確かめる（undefined: 指定なし。null: 登録の無い値） */
+function readPickup(v: unknown, places: PlaceOption[]): PickupValue | null | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (v === PICKUP_NONE) return PICKUP_NONE;
+  if (typeof v === 'number' && Number.isInteger(v) && places.some((p) => p.index === v)) return v;
+  return null;
 }
 
 interface Contact {
@@ -515,7 +568,7 @@ const err = (status: number, error: string, message: string): FormResponse => ({
 const FACILITY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ID_RE = /^[^/]{1,128}$/;
 
-interface TypeOption {
+export interface TypeOption {
   id: string;
   name: string;
   /** 下校時刻（"14:25"。無ければ null） */
@@ -561,6 +614,10 @@ export interface DayInput {
   typeId: string | null;
   typeName: string | null;
   time: string | null;
+  /** お迎え場所（使う日で、保護者が選んだときだけ。無ければ「指定なし」） */
+  pickup?: PickupValue;
+  /** その場所の呼び名の写し（申請したときの呼び名） */
+  pickupLabel?: string;
 }
 
 /** 「先週と同じ」: 今の週の提出 → 今の週の予定 → 利用曜日 を、来週の同じ曜日に写す */
@@ -582,13 +639,17 @@ async function lastWeekOf(
     return target.days.map((date, i) => {
       const p = prev.find((x) => x.date === cur.days[i]);
       const t = types.find((x) => x.id === p?.typeId);
-      return {
+      const d: DayInput = {
         date,
         use: p?.use === true,
         typeId: p?.use === true && t ? t.id : null,
         typeName: p?.use === true && t ? t.name : null,
         time: p?.use === true ? normTime(p?.time) : null,
       };
+      // 先週の申請のお迎え場所（今も登録のあるものだけ。無ければページがふだんの場所にする）
+      const pk = p?.use === true ? readPickup(p?.pickup, child.places ?? []) : undefined;
+      if (pk !== undefined && pk !== null) d.pickup = pk;
+      return d;
     });
   }
   const entries = await Promise.all(
@@ -668,6 +729,7 @@ export async function handleWeeklyForm(
     const c = await db.collection(facilityCol(f, 'customers')).doc(k).get();
     const x = c.exists ? (c.data() as Record<string, unknown>) : null;
     if (x === null || x.isActive !== true) continue;
+    const places = placesOf(x);
     mine.set(k, {
       customerId: k,
       name: str(x.name) ?? '',
@@ -676,6 +738,8 @@ export async function handleWeeklyForm(
       regularDays: Array.isArray(x.regularDays)
         ? (x.regularDays as unknown[]).filter((n): n is number => typeof n === 'number')
         : [],
+      places,
+      usual: usualOf(x, places),
     });
   }
   if (mine.size === 0) return err(403, 'not_linked', MSG_FORM_NOT_LINKED);
@@ -702,6 +766,9 @@ export async function handleWeeklyForm(
         customerId: c.customerId,
         name: c.name,
         types,
+        // お迎え場所（番号と呼び名だけ）と、ふだんのお迎え先
+        places: c.places ?? [],
+        usual: c.usual ?? null,
         submitted: sd?.status === 'submitted',
         submittedAt: sd?.status === 'submitted' ? toIso(sd.submittedAt) : null,
         late: sd?.status === 'submitted' ? sd.late === true : false,
@@ -741,7 +808,7 @@ export async function handleWeeklyForm(
     if (child === undefined) return err(403, 'forbidden', MSG_FORM_NOT_LINKED);
     if (seen.has(cid)) return err(400, 'invalid', MSG_FORM_INVALID);
     seen.add(cid);
-    const days = parseDays(o.days, target, typesBy.get(cid) ?? []);
+    const days = parseDays(o.days, target, typesBy.get(cid) ?? [], child.places ?? []);
     if (days === null) return err(400, 'invalid', MSG_FORM_INVALID);
     parsed.push({child, days});
   }
@@ -820,8 +887,16 @@ function toIso(v: unknown): string | null {
   return null;
 }
 
-/** 日ごとの入力を確かめる（来週の月〜土がちょうど 1 回ずつ。型はその児童の学校のものだけ） */
-function parseDays(raw: unknown, target: TargetWeek, types: TypeOption[]): DayInput[] | null {
+/**
+ * 日ごとの入力を確かめる（来週の月〜土がちょうど 1 回ずつ。型はその児童の学校のものだけ。
+ * お迎え場所は、その児童に登録のある番号かお迎えなしだけ。無ければ指定なし）
+ */
+export function parseDays(
+  raw: unknown,
+  target: TargetWeek,
+  types: TypeOption[],
+  places: PlaceOption[] = []
+): DayInput[] | null {
   if (!Array.isArray(raw) || raw.length !== target.days.length) return null;
   const out: DayInput[] = [];
   for (const date of target.days) {
@@ -831,6 +906,8 @@ function parseDays(raw: unknown, target: TargetWeek, types: TypeOption[]): DayIn
     if (found.length !== 1) return null;
     const o = found[0] as Record<string, unknown>;
     if (typeof o.use !== 'boolean') return null;
+    const pickup = readPickup(o.pickup, places);
+    if (pickup === null) return null; // 登録の無い番号・形の違う値
     if (!o.use) {
       out.push({date, use: false, typeId: null, typeName: null, time: null});
       continue;
@@ -849,7 +926,12 @@ function parseDays(raw: unknown, target: TargetWeek, types: TypeOption[]): DayIn
       if (time === null) return null;
     }
     if (typeId !== null && time !== null) return null; // 型か時刻のどちらか
-    out.push({date, use: true, typeId, typeName, time});
+    const day: DayInput = {date, use: true, typeId, typeName, time};
+    if (pickup !== undefined) {
+      day.pickup = pickup;
+      day.pickupLabel = pickupLabelOf(places, pickup);
+    }
+    out.push(day);
   }
   return out;
 }

@@ -7,6 +7,10 @@
  *  - お迎えの時刻は「時」と「分」を一覧から選ぶ（時は 11〜18 時、分は 5 分きざみ。2026-12-11）。
  *    選んでいる途中（時だけ・分だけ）は "15:" / ":30" の形で持ち、送る前の確かめで止める。
  *    すでに保存されている 5 分きざみでない時刻・範囲の外の時刻は、一覧に足して、そのまま残す
+ *  - お迎え場所（2026-12-13）: 使う日ごとに、登録してある場所（番号と呼び名だけ。住所は持たない）か
+ *    「お迎えなし」を選ぶ。最初は、その児童の「ふだんのお迎え先」。選ぶ欄を出すのは、場所が 2 つ以上か、
+ *    ふだんがお迎えなしの児童だけ（それ以外は呼び名だけを見せ、送らない＝施設の予定のまま）。
+ *    読み込んだ内容に場所が無い（古い Function）ときは、今までどおり場所を持たず、送らない
  * 名前などは画面で textContent として出す（HTML として読まない）。
  */
 (function (root, factory) {
@@ -53,7 +57,69 @@
   const hourOptions = (time) => withCurrent(HOURS, splitTime(time).h);
   const minuteOptions = (time) => withCurrent(MINUTES, splitTime(time).m);
 
-  function dayFrom(src, date, types) {
+  // ── お迎え場所 ──
+
+  const NONE = 'none';
+  const NONE_LABEL = 'お迎えなし（自分で来ます）';
+
+  /** 児童の場所（[{index, label}]）。読み込んだ内容に無ければ空 */
+  function placesOf(c) {
+    if (!c || !Array.isArray(c.places)) return [];
+    return c.places.filter(
+      (p) => p && Number.isInteger(p.index) && p.index >= 0 && typeof p.label === 'string'
+    );
+  }
+
+  /** 選べる値か（登録のある場所の番号か、お迎えなし） */
+  function validPlace(c, v) {
+    return v === NONE || (Number.isInteger(v) && placesOf(c).some((p) => p.index === v));
+  }
+
+  /** ふだんのお迎え先（お迎えなし・場所の番号。決まっていなければ最初の場所。場所も無ければ null） */
+  function usualPlace(c) {
+    if (!c) return null;
+    if (c.usual === NONE) return NONE;
+    const ps = placesOf(c);
+    if (Number.isInteger(c.usual) && ps.some((p) => p.index === c.usual)) return c.usual;
+    return ps.length > 0 ? ps[0].index : null;
+  }
+
+  /** 選ぶ欄を出すか（場所が 2 つ以上か、ふだんがお迎えなしで場所が 1 つ以上） */
+  function choosable(c) {
+    const n = placesOf(c).length;
+    return n >= 2 || (n >= 1 && usualPlace(c) === NONE);
+  }
+
+  /** 選べる値の一覧（[{value, label, usual}]。場所の順、最後にお迎えなし） */
+  function placeOptions(c) {
+    const u = usualPlace(c);
+    return placesOf(c)
+      .map((p) => ({value: p.index, label: p.label, usual: p.index === u}))
+      .concat([{value: NONE, label: NONE_LABEL, usual: u === NONE}]);
+  }
+
+  /** 値の呼び名 */
+  function placeLabel(c, v) {
+    if (v === NONE) return NONE_LABEL;
+    const p = placesOf(c).find((x) => x.index === v);
+    return p ? p.label : '';
+  }
+
+  /** 選ぶ欄を出さない児童に見せる呼び名（場所が 1 つ → その呼び名。場所が無くお迎えなし → お迎えなし） */
+  function fixedPlaceLabel(c) {
+    if (choosable(c)) return null;
+    const u = usualPlace(c);
+    return u === null ? null : placeLabel(c, u);
+  }
+
+  function dayFrom(src, date, types, c) {
+    const d = dayBase(src, date, types);
+    // 場所は選ぶ欄を出す児童だけが持つ（出したもの・先週の申請の場所。無ければふだん）
+    if (choosable(c)) d.pickup = src && validPlace(c, src.pickup) ? src.pickup : usualPlace(c);
+    return d;
+  }
+
+  function dayBase(src, date, types) {
     if (!src || typeof src.use !== 'boolean') {
       return {date, use: null, mode: 'none', typeId: null, time: null};
     }
@@ -73,7 +139,7 @@
         customerId: c.customerId,
         days: load.week.days.map((d) => {
           const src = Array.isArray(c.days) ? c.days.find((x) => x && x.date === d.date) : null;
-          return dayFrom(src, d.date, c.types || []);
+          return dayFrom(src, d.date, c.types || [], c);
         }),
       })),
     };
@@ -88,13 +154,15 @@
         if (!c || !Array.isArray(c.lastWeek)) return s;
         return {
           customerId: s.customerId,
-          days: s.days.map((d) => dayFrom(c.lastWeek.find((x) => x && x.date === d.date), d.date, c.types || [])),
+          days: s.days.map((d) =>
+            dayFrom(c.lastWeek.find((x) => x && x.date === d.date), d.date, c.types || [], c)
+          ),
         };
       }),
     };
   }
 
-  /** 1 日を変える（patch: use / mode / typeId / time） */
+  /** 1 日を変える（patch: use / mode / typeId / time / pickup）。場所は使わない日にしても覚えておく */
   function setDay(state, customerId, date, patch) {
     return {
       children: state.children.map((s) =>
@@ -105,7 +173,11 @@
               days: s.days.map((d) => {
                 if (d.date !== date) return d;
                 const n = Object.assign({}, d, patch);
-                if (n.use !== true) return {date, use: n.use, mode: 'none', typeId: null, time: null};
+                if (n.use !== true) {
+                  const off = {date, use: n.use, mode: 'none', typeId: null, time: null};
+                  if ('pickup' in n) off.pickup = n.pickup;
+                  return off;
+                }
                 if (n.mode !== 'type') n.typeId = null;
                 if (n.mode !== 'time') n.time = null;
                 return n;
@@ -131,6 +203,8 @@
           errors.push(`${name}さん ${label(d.date)}: 時間割を選んでください`);
         else if (d.use && d.mode === 'time' && !normTime(d.time || ''))
           errors.push(`${name}さん ${label(d.date)}: お迎えの時刻（時と分）を選んでください`);
+        else if (d.use && choosable(c) && !validPlace(c, d.pickup))
+          errors.push(`${name}さん ${label(d.date)}: お迎え場所を選んでください`);
       }
     }
     return errors;
@@ -143,19 +217,25 @@
       idToken,
       f: facilityId,
       w: load.week.weekKey,
-      children: state.children.map((s) => ({
-        customerId: s.customerId,
-        days: s.days.map((d) =>
-          d.use
-            ? {
-                date: d.date,
-                use: true,
-                typeId: d.mode === 'type' ? d.typeId : null,
-                time: d.mode === 'time' ? normTime(d.time || '') : null,
-              }
-            : {date: d.date, use: false}
-        ),
-      })),
+      children: state.children.map((s) => {
+        const c = load.children.find((x) => x.customerId === s.customerId);
+        // お迎え場所は、選ぶ欄を出した児童だけ送る（ほかは送らない＝施設の予定のまま）
+        const pick = choosable(c);
+        return {
+          customerId: s.customerId,
+          days: s.days.map((d) => {
+            if (!d.use) return {date: d.date, use: false};
+            const o = {
+              date: d.date,
+              use: true,
+              typeId: d.mode === 'type' ? d.typeId : null,
+              time: d.mode === 'time' ? normTime(d.time || '') : null,
+            };
+            if (pick && validPlace(c, d.pickup)) o.pickup = d.pickup;
+            return o;
+          }),
+        };
+      }),
     };
   }
 
@@ -171,15 +251,27 @@
     return '使う（時間割は施設にお任せ）';
   }
 
-  /** 見直しの表（児童ごとに、日の文） */
+  /** 見直しの表（児童ごとに、日の文。使う日はお迎え場所 place と、ふだんと違うか differs も） */
   function summary(state, load) {
     return state.children.map((s) => {
       const c = load.children.find((x) => x.customerId === s.customerId) || {name: '', types: []};
+      const fixed = fixedPlaceLabel(c);
+      const usual = usualPlace(c);
       return {
         name: c.name,
         rows: s.days.map((d) => {
           const day = load.week.days.find((x) => x.date === d.date);
-          return {label: day ? day.label : d.date, text: describeDay(d, c.types)};
+          const row = {label: day ? day.label : d.date, text: describeDay(d, c.types)};
+          if (d.use === true) {
+            if (choosable(c) && validPlace(c, d.pickup)) {
+              row.place = placeLabel(c, d.pickup);
+              row.differs = d.pickup !== usual;
+            } else if (fixed) {
+              row.place = fixed;
+              row.differs = false;
+            }
+          }
+          return row;
         }),
       };
     });
@@ -197,6 +289,15 @@
     summary,
     describeDay,
     typeLabel,
+    placesOf,
+    usualPlace,
+    choosable,
+    placeOptions,
+    placeLabel,
+    fixedPlaceLabel,
+    validPlace,
+    NONE,
+    NONE_LABEL,
     normTime,
     splitTime,
     joinTime,

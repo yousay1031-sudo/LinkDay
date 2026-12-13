@@ -9,6 +9,8 @@
  *  - 月の通数に数える。上限で止まったら送らず、resultNotice に stopped を残す（承認はそのまま）。
  *  - 同じ承認（revision と決めた時刻）には 2 度送らない（resultNotice.key）。
  *  - 設定の「自動送信を使う」と「週の依頼を使う」の両方が入っていなければ送らない。
+ *  - お迎え先（2026-12-13）: 職員が直してお迎え先を申請と違うものにした日は、その行を足す
+ *    （「12/16（水）: お迎え先を「祖父母宅」に直しました（申請: 自宅）」）。
  */
 import {HttpsError, type CallableRequest} from 'firebase-functions/v2/https';
 import * as logger from 'firebase-functions/logger';
@@ -18,7 +20,17 @@ import {FACILITY_LINE_COLLECTIONS, facilityCol} from './config';
 import {getValidMembership} from './account/membership';
 import {sanitizeLineAutomation} from './line/automationSettings';
 import {pushCounted} from './line/usage';
-import {dayLabel, linkedContacts, submissionId, type Child} from './weeklyRequest';
+import {
+  dayLabel,
+  linkedContacts,
+  pickupLabelOf,
+  placesOf,
+  submissionId,
+  PICKUP_NONE,
+  type Child,
+  type PickupValue,
+  type PlaceOption,
+} from './weeklyRequest';
 
 export interface WeeklyNoticeOutput {
   /** 送った通数 */
@@ -55,8 +67,21 @@ export function describeUse(d: Record<string, unknown> | null | undefined, picku
   return '使う';
 }
 
-/** 見送り・直しの日の文（申請どおりの日は null） */
-export function resultLines(sub: Record<string, unknown>): string[] {
+const pickupOf = (v: unknown): PickupValue | null =>
+  v === PICKUP_NONE ? PICKUP_NONE : typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null;
+
+/** 使う・型・時刻のどれかを直したか */
+const contentChanged = (dd: Record<string, unknown>, req: Record<string, unknown> | undefined): boolean =>
+  !req ||
+  (dd.use === true) !== (req.use === true) ||
+  (str(dd.typeId) ?? null) !== (str(req.typeId) ?? null) ||
+  (str(dd.time) ?? null) !== (str(req.time) ?? null);
+
+/**
+ * 見送り・直しの日の文（申請どおりの日は出さない）。
+ * [places] は児童の今の場所（呼び名）。お迎え先の呼び名は、決めた内容の写し → 今の場所 → 「場所N」の順
+ */
+export function resultLines(sub: Record<string, unknown>, places: PlaceOption[] = []): string[] {
   const approval = (sub.approval ?? {}) as Record<string, unknown>;
   const decided = (approval.days ?? {}) as Record<string, Record<string, unknown>>;
   const req = new Map<string, Record<string, unknown>>();
@@ -71,7 +96,19 @@ export function resultLines(sub: Record<string, unknown>): string[] {
     if (dd.decision === 'skipped') {
       out.push(`${dayLabel(date)}: 見送りました（申請: ${asked}）`);
     } else if (dd.decision === 'modified') {
-      out.push(`${dayLabel(date)}: 「${describeUse(dd, 'pickupTime')}」に直しました（申請: ${asked}）`);
+      const r = req.get(date);
+      const want = pickupOf(r?.pickup);
+      const got = pickupOf(dd.pickup);
+      // お迎え先を申請と違うものにした（使う日だけ。申請に場所が無い日は、職員が選んでも知らせない）
+      const placeChanged = dd.use === true && want !== null && got !== null && got !== want;
+      if (contentChanged(dd, r) || !placeChanged) {
+        out.push(`${dayLabel(date)}: 「${describeUse(dd, 'pickupTime')}」に直しました（申請: ${asked}）`);
+      }
+      if (placeChanged) {
+        const gotLabel = str(dd.pickupLabel) ?? pickupLabelOf(places, got);
+        const wantLabel = str(r?.pickupLabel) ?? pickupLabelOf(places, want);
+        out.push(`${dayLabel(date)}: お迎え先を「${gotLabel}」に直しました（申請: ${wantLabel}）`);
+      }
     }
   }
   return out;
@@ -126,14 +163,14 @@ export async function handleWeeklyApprovalNotice(
     const s = await db.collection(subCol).doc(submissionId(weekKey, cid)).get();
     const sub = s.exists ? (s.data() as Record<string, unknown>) : null;
     const key = sub ? noticeKeyOf(sub) : null;
-    const lines = sub && key ? resultLines(sub) : [];
-    if (!sub || !key || lines.length === 0) {
+    if (!sub || !key) {
       out.notNeeded++;
       continue;
     }
     const cs = await db.collection(facilityCol(facilityId, 'customers')).doc(cid).get();
     const cx = cs.exists ? (cs.data() as Record<string, unknown>) : null;
-    if (!cx || cx.isActive !== true) {
+    const lines = resultLines(sub, cx ? placesOf(cx) : []);
+    if (lines.length === 0 || !cx || cx.isActive !== true) {
       out.notNeeded++;
       continue;
     }

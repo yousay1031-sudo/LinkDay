@@ -249,3 +249,60 @@ describe('承認で入れた予定を、当日の確認が使う', () => {
     expect(db.get(fcol('pickupConfirmations'), '2026-12-15_kid-c')?.pickupTime).toBe('15:45');
   });
 });
+
+describe('お迎え先を直したときの知らせ（2026-12-13）', () => {
+  const places = [{index: 0, label: '自宅'}, {index: 1, label: '祖父母宅'}];
+  const days = () => reqDays().map((d, i) => (i === 2 ? {...d, pickup: 0, pickupLabel: '自宅'} : d));
+  const decided = (extra: Record<string, unknown>) => ({
+    ...approval(allApproved),
+    notify: true, // 直した日がある
+    days: {
+      ...approval(allApproved).days as Record<string, unknown>,
+      [DAYS[2]]: {decision: 'modified', use: true, typeId: null, typeName: null, time: null, pickupTime: null, ...extra},
+    },
+  });
+
+  it('お迎え先だけを直した日は、お迎え先の行だけ', () => {
+    expect(resultLines({days: days(), approval: decided({pickup: 1, pickupLabel: '祖父母宅'})}, places)).toEqual([
+      '12/16（水）: お迎え先を「祖父母宅」に直しました（申請: 自宅）',
+    ]);
+    expect(resultLines({days: days(), approval: decided({pickup: 'none'})}, places)).toEqual([
+      '12/16（水）: お迎え先を「お迎えなし（自分で来ます）」に直しました（申請: 自宅）',
+    ]);
+  });
+
+  it('時刻とお迎え先の両方を直した日は 2 行。同じ場所のまま直した日は今までの行だけ', () => {
+    expect(resultLines({days: days(), approval: decided({time: '16:00', pickupTime: '16:00', pickup: 1})}, places)).toEqual([
+      '12/16（水）: 「使う・お迎え 16:00」に直しました（申請: 使う）',
+      '12/16（水）: お迎え先を「祖父母宅」に直しました（申請: 自宅）',
+    ]);
+    expect(resultLines({days: days(), approval: decided({time: '16:00', pickupTime: '16:00', pickup: 0})}, places)).toEqual([
+      '12/16（水）: 「使う・お迎え 16:00」に直しました（申請: 使う）',
+    ]);
+  });
+
+  it('申請に場所が無い日（古い入力ページ）・お休みに直した日には、お迎え先の行を出さない', () => {
+    expect(resultLines({days: reqDays(), approval: decided({pickup: 1})}, places)).toEqual([
+      '12/16（水）: 「使う」に直しました（申請: 使う）',
+    ]);
+    expect(resultLines({days: days(), approval: decided({use: false, pickup: 1})}, places)).toEqual([
+      '12/16（水）: 「使わない」に直しました（申請: 使う）',
+    ]);
+  });
+
+  it('送る文に、児童の今の呼び名でお迎え先の行が入る', async () => {
+    db.seed(fcol('customers'), 'kid-c', {
+      name: '架空 kid-c', isActive: true, regularDays: [1, 3, 5],
+      transportLocations: [{address: '架空市 一丁目', label: '自宅'}, {address: '架空市 二丁目', label: ''}],
+    });
+    db.seed(fcol('weeklySubmissions'), `${WEEK}_kid-c`, {
+      weekKey: WEEK, customerId: 'kid-c', customerName: '架空 kid-c', status: 'submitted', revision: 1,
+      days: days(), approval: decided({pickup: 1}),
+    });
+    const r = await notice(['kid-c']);
+    expect(r.sent).toBe(2);
+    const t = textsTo(P2)[0];
+    expect(t).toContain('12/16（水）: お迎え先を「場所2」に直しました（申請: 自宅）');
+    expect(t).not.toContain('架空市');
+  });
+});

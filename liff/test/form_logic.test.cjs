@@ -157,3 +157,103 @@ test('5 分きざみでない・範囲の外の保存済みの時刻は、一覧
   const p = F.toPayload(s, l, 'f', 't');
   assert.deepEqual(p.children[0].days.slice(0, 3).map((d) => d.time), ['14:42', '10:30', '19:05']);
 });
+
+// ── お迎え場所（2026-12-13）──
+const placeLoad = () => {
+  const l = load();
+  // kid-a: 場所 3 つ・ふだんは 2 番目。kid-b: 場所 1 つ。kid-c: ふだんはお迎えなし（場所 1 つ）
+  l.children[0].places = [{index: 0, label: '自宅'}, {index: 1, label: '祖父母宅'}, {index: 2, label: '場所3'}];
+  l.children[0].usual = 1;
+  l.children[1].places = [{index: 0, label: '自宅'}];
+  l.children[1].usual = 0;
+  l.children.push({
+    customerId: 'kid-c', name: '架空 三', types: [], submitted: false, days: null,
+    places: [{index: 0, label: '場所1'}], usual: 'none',
+    lastWeek: DAYS.map((date) => ({date, use: true, typeId: null, time: null})),
+  });
+  return l;
+};
+
+test('お迎え場所: 選ぶ欄を出すのは、場所が 2 つ以上か、ふだんがお迎えなしの児童だけ', () => {
+  const l = placeLoad();
+  assert.equal(F.choosable(l.children[0]), true);
+  assert.equal(F.choosable(l.children[1]), false);
+  assert.equal(F.choosable(l.children[2]), true);
+  assert.equal(F.fixedPlaceLabel(l.children[1]), '自宅');
+  assert.equal(F.fixedPlaceLabel(l.children[0]), null);
+  // 選択肢: 場所の順、最後にお迎えなし。ふだんに「いつも」
+  assert.deepEqual(F.placeOptions(l.children[0]), [
+    {value: 0, label: '自宅', usual: false},
+    {value: 1, label: '祖父母宅', usual: true},
+    {value: 2, label: '場所3', usual: false},
+    {value: 'none', label: 'お迎えなし（自分で来ます）', usual: false},
+  ]);
+  assert.deepEqual(F.placeOptions(l.children[2]).map((o) => [o.value, o.usual]), [[0, false], ['none', true]]);
+  // ふだんが決まっていない・登録の無い番号なら最初の場所。場所が無ければ選ぶ欄も呼び名も無い
+  assert.equal(F.usualPlace({places: [{index: 0, label: 'a'}, {index: 1, label: 'b'}], usual: null}), 0);
+  assert.equal(F.usualPlace({places: [{index: 0, label: 'a'}, {index: 1, label: 'b'}], usual: 5}), 0);
+  assert.equal(F.fixedPlaceLabel({places: [], usual: null}), null);
+  assert.equal(F.fixedPlaceLabel({places: [], usual: 'none'}), 'お迎えなし（自分で来ます）');
+});
+
+test('お迎え場所: 最初はふだんの場所。選んだ場所は、使わない日にしても覚えておく', () => {
+  const l = placeLoad();
+  let s = F.initialState(l);
+  assert.deepEqual(s.children[0].days.map((d) => d.pickup), [1, 1, 1, 1, 1, 1]);
+  assert.equal('pickup' in s.children[1].days[0], false, '場所 1 つの児童は場所を持たない');
+  assert.deepEqual(s.children[2].days.map((d) => d.pickup), ['none', 'none', 'none', 'none', 'none', 'none']);
+  s = F.setDay(s, 'kid-a', DAYS[0], {use: true, mode: 'none'});
+  s = F.setDay(s, 'kid-a', DAYS[0], {pickup: 2});
+  s = F.setDay(s, 'kid-a', DAYS[0], {use: false});
+  assert.equal(s.children[0].days[0].pickup, 2);
+  s = F.setDay(s, 'kid-a', DAYS[0], {use: true, mode: 'none'});
+  assert.equal(s.children[0].days[0].pickup, 2);
+});
+
+test('お迎え場所: 送る形。選ぶ欄を出した児童の使う日だけ送る（ほかは送らない＝施設の予定のまま）', () => {
+  const l = placeLoad();
+  let s = F.applyLastWeek(F.initialState(l), l);
+  s = F.setDay(s, 'kid-a', DAYS[2], {pickup: 'none'});
+  s = F.setDay(s, 'kid-c', DAYS[1], {pickup: 0});
+  assert.deepEqual(F.validate(s, l), []);
+  const p = F.toPayload(s, l, 'f', 't');
+  assert.deepEqual(p.children[0].days[0], {date: DAYS[0], use: true, typeId: 't5', time: null, pickup: 1});
+  assert.deepEqual(p.children[0].days[1], {date: DAYS[1], use: false});
+  assert.deepEqual(p.children[0].days[2], {date: DAYS[2], use: true, typeId: null, time: '15:30', pickup: 'none'});
+  assert.deepEqual(p.children[1].days[0], {date: DAYS[0], use: true, typeId: null, time: null}, '場所 1 つは送らない');
+  assert.deepEqual(p.children[2].days.slice(0, 2).map((d) => d.pickup), ['none', 0]);
+  // 住所は持たない・送らない
+  assert.equal(JSON.stringify(p).includes('address'), false);
+});
+
+test('お迎え場所: 先週と同じ（先週の申請の場所。無ければふだん）と、出したものの読み直し', () => {
+  const l = placeLoad();
+  l.children[0].lastWeek[0].pickup = 0;
+  l.children[0].lastWeek[2].pickup = 9; // 今は登録の無い番号 → ふだん
+  l.children[0].days = DAYS.map((date, i) => ({date, use: true, typeId: null, time: null, ...(i === 3 ? {pickup: 'none'} : {})}));
+  const s0 = F.initialState(l);
+  assert.deepEqual(s0.children[0].days.map((d) => d.pickup), [1, 1, 1, 'none', 1, 1]);
+  const s = F.applyLastWeek(s0, l, 'kid-a');
+  assert.deepEqual(s.children[0].days.map((d) => d.pickup), [0, 1, 1, 1, 1, 1]);
+});
+
+test('お迎え場所: 見直しの表に場所を出し、ふだんと違う日に印', () => {
+  const l = placeLoad();
+  let s = F.applyLastWeek(F.initialState(l), l);
+  s = F.setDay(s, 'kid-a', DAYS[2], {pickup: 0});
+  const sum = F.summary(s, l);
+  assert.deepEqual(sum[0].rows[0], {label: '12/14（月）', text: '使う・5時間（下校 14:25）', place: '祖父母宅', differs: false});
+  assert.deepEqual(sum[0].rows[1], {label: '12/15（火）', text: '使わない'});
+  assert.deepEqual(sum[0].rows[2], {label: '12/16（水）', text: '使う・お迎え 15:30', place: '自宅', differs: true});
+  assert.deepEqual(sum[1].rows[0], {label: '12/14（月）', text: '使う（時間割は施設にお任せ）', place: '自宅', differs: false});
+  assert.equal(sum[2].rows[0].place, 'お迎えなし（自分で来ます）');
+});
+
+test('お迎え場所: 古い Function（場所を返さない）とつないでも、今までと同じ形で送る', () => {
+  const l = load(); // places・usual が無い
+  const s = F.applyLastWeek(F.initialState(l), l);
+  assert.equal(s.children[0].days.some((d) => 'pickup' in d), false);
+  const p = F.toPayload(s, l, 'f', 't');
+  assert.equal(JSON.stringify(p).includes('pickup'), false);
+  assert.equal(F.summary(s, l)[0].rows.some((r) => 'place' in r), false);
+});

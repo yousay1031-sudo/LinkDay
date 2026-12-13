@@ -64,6 +64,7 @@
   //  - 使う／使わない・時間割の一覧: 出す欄が変わるときだけ、その日の行だけを作り直し、
   //    押した（選んだ）ところに選択を戻す
   //  - 「先週と同じにする」: その児童の分だけ作り直す
+  //  - お迎え場所（2026-12-13）: 押したボタンの印だけを付け替える（何も作り直さない）
 
   const dayOf = (customerId, date) =>
     state.children.find((s) => s.customerId === customerId).days.find((d) => d.date === date);
@@ -134,12 +135,55 @@
       });
       detail.appendChild(sel);
       if (d.mode === 'time') detail.appendChild(timePicker(label, d, update));
+      const place = placePicker(child, label, d, update);
+      if (place) detail.appendChild(place);
     }
     return el('div', {class: 'day', 'data-c': child.customerId, 'data-d': d.date}, [
       el('div', {class: 'dlabel', text: label}),
       seg,
       detail,
     ]);
+  }
+
+  /**
+   * お迎え場所: 押して切り替えるボタン（横に並べ、幅が足りなければ折り返す）。ふだんの場所に「いつも」。
+   * 選ぶ欄を出さない児童は、呼び名だけ（場所が無ければ何も出さない）。住所は持たない・出さない
+   */
+  function placePicker(child, label, d, update) {
+    if (!F.choosable(child)) {
+      const fixed = F.fixedPlaceLabel(child);
+      if (!fixed) return null;
+      return el('div', {class: 'placefix'}, [
+        el('span', {class: 'hmlabel', text: 'お迎え場所'}),
+        el('span', {class: 'placename', text: fixed}),
+      ]);
+    }
+    const buttons = [];
+    const group = el('div', {class: 'places', role: 'group', 'aria-label': `${label} のお迎え場所`});
+    for (const o of F.placeOptions(child)) {
+      const on = d.pickup === o.value;
+      const b = el(
+        'button',
+        {
+          type: 'button',
+          class: on ? 'on' : '',
+          'aria-pressed': String(on),
+          'data-k': `place:${o.value}`,
+          onclick: () => {
+            update({pickup: o.value});
+            for (const x of buttons) {
+              const sel = x.b === b;
+              x.b.className = sel ? 'on' : '';
+              x.b.setAttribute('aria-pressed', String(sel));
+            }
+          },
+        },
+        [el('span', {text: o.label}), o.usual ? el('small', {class: 'usual', text: 'いつも'}) : null]
+      );
+      buttons.push({b});
+      group.appendChild(b);
+    }
+    return el('div', {class: 'placebox'}, [el('div', {class: 'hmlabel', text: 'お迎え場所'}), group]);
   }
 
   /** お迎えの時刻: 「時」と「分」の一覧（選んでも何も作り直さない） */
@@ -201,15 +245,28 @@
 
   // ── 見直しと送る ──
 
-  function renderReview() {
-    const box = $('reviewList');
+  /** 見直しの表（見直しの画面と、送ったあとの画面）。使う日はお迎え場所も。ふだんと違う日は印 */
+  function fillSummary(box) {
     box.textContent = '';
     for (const c of F.summary(state, load)) {
-      const rows = c.rows.map((r) =>
-        el('tr', {}, [el('th', {text: r.label}), el('td', {text: r.text, class: r.text === '使わない' ? 'muted' : ''})])
-      );
+      const rows = c.rows.map((r) => {
+        const td = el('td', {class: r.text === '使わない' ? 'muted' : ''}, [el('div', {text: r.text})]);
+        if (r.place) {
+          td.appendChild(
+            el('div', {class: r.differs ? 'place diff' : 'place'}, [
+              el('span', {text: `お迎え場所: ${r.place}`}),
+              r.differs ? el('strong', {class: 'difftag', text: 'いつもと違う'}) : null,
+            ])
+          );
+        }
+        return el('tr', {}, [el('th', {text: r.label}), td]);
+      });
       box.appendChild(el('section', {class: 'child'}, [el('h2', {text: `${c.name}さん`}), el('table', {}, rows)]));
     }
+  }
+
+  function renderReview() {
+    fillSummary($('reviewList'));
     $('reviewErrors').textContent = '';
   }
 
@@ -225,6 +282,7 @@
     $('doneText').textContent = r.late
       ? '受け付けました。期日のあとに届いたものとして施設に伝わります。施設で確かめてから予定に入ります。'
       : '受け付けました。施設で確かめてから予定に入ります。';
+    fillSummary($('doneList'));
     // 出し直したあとの表示のため、提出済みにしておく
     for (const c of load.children) {
       c.submitted = true;

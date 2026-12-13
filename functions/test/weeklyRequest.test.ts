@@ -472,3 +472,175 @@ describe('本番の ID トークンの確かめ（LINE の検証の API。通信
     expect(await lineIdTokenVerifier('1234567', thrower)('t')).toBeNull();
   });
 });
+
+describe('お迎え場所（2026-12-13）', () => {
+  // 住所・座標は形だけの架空の値（ページにも通信にも出ないことを確かめる）
+  const loc = (address: string, label: string | null, lat: number | null = null) =>
+    ({address, lat, lng: lat === null ? null : 143.2, status: 'resolved', formattedAddress: null, types: [], label});
+  beforeEach(() => {
+    settings(ON);
+    // kid-a: 場所 3 つ（ふだんは 2 番目。3 番目は呼び名が空）
+    kid('kid-a', {
+      school: '架空小学校', grade: '小3', usualPickupIndex: 1, usualNoPickup: false,
+      transportLocations: [loc('架空市 一丁目 1', '自宅', 42.9), loc('架空市 二丁目 2', '祖父母宅'), loc('架空市 三丁目 3', null)],
+    });
+    // kid-b: 場所 1 つ（選ぶ欄を出さない）
+    kid('kid-b', {school: ' 架空小学校 ', grade: '小1', transportLocations: [loc('架空市 四丁目 4', '自宅')]});
+    // kid-c: ふだんはお迎えなし（場所 1 つ）
+    kid('kid-c', {usualNoPickup: true, usualPickupIndex: null, transportLocations: [loc('架空市 五丁目 5', '')]});
+  });
+
+  it('読み込み: 場所は番号と呼び名だけ（住所・座標は出さない）。ふだんのお迎え先も渡す', async () => {
+    const r = await form({action: 'load', idToken: `tok:${P1}`, f: FAC});
+    const kids = r.body.children as Array<Record<string, unknown>>;
+    expect(kids[0].places).toEqual([
+      {index: 0, label: '自宅'},
+      {index: 1, label: '祖父母宅'},
+      {index: 2, label: '場所3'},
+    ]);
+    expect(kids[0].usual).toBe(1);
+    expect(kids[1].places).toEqual([{index: 0, label: '自宅'}]);
+    expect(kids[1].usual).toBe(0);
+    const all = JSON.stringify(r.body);
+    for (const x of ['架空市', '丁目', '42.9', '143.2', '"lat"', '"lng"', '"address"']) expect(all).not.toContain(x);
+    const c = await form({action: 'load', idToken: `tok:${P2}`, f: FAC});
+    const kc = (c.body.children as Array<Record<string, unknown>>)[0];
+    expect(kc.places).toEqual([{index: 0, label: '場所1'}]);
+    expect(kc.usual).toBe('none');
+  });
+
+  it('提出: 使う日ごとに場所の番号かお迎えなしを保存（呼び名の写しも）。場所の無い日は指定なし', async () => {
+    const days = daysInput([true, false, true, false, true, false], (i) =>
+      i === 0 ? {pickup: 2} : i === 2 ? {pickup: 'none'} : {}
+    );
+    const r = await form({action: 'submit', idToken: `tok:${P1}`, f: FAC, w: WEEK, children: [{customerId: 'kid-a', days}]});
+    expect(r.status).toBe(200);
+    const s = sub('kid-a')!.days as Array<Record<string, unknown>>;
+    expect(s[0]).toEqual({date: DAYS[0], use: true, typeId: null, typeName: null, time: null, pickup: 2, pickupLabel: '場所3'});
+    expect(s[2]).toMatchObject({pickup: 'none', pickupLabel: 'お迎えなし（自分で来ます）'});
+    expect(s[4]).toEqual({date: DAYS[4], use: true, typeId: null, typeName: null, time: null}); // 指定なし
+    expect(s[1]).toEqual({date: DAYS[1], use: false, typeId: null, typeName: null, time: null});
+    expect(JSON.stringify(sub('kid-a'))).not.toContain('架空市');
+    // 読み直すと、出した場所が返る
+    const l = await form({action: 'load', idToken: `tok:${P1}`, f: FAC});
+    const back = (l.body.children as Array<{days: Array<Record<string, unknown>>}>)[0].days;
+    expect(back[0].pickup).toBe(2);
+    expect(back[2].pickup).toBe('none');
+  });
+
+  it('その児童に登録の無い番号・形の違う値は断る（何も書かない）', async () => {
+    for (const bad of [3, 5, -1, 1.5, '1', 'nothing', true, {index: 1}]) {
+      const r = await form({
+        action: 'submit', idToken: `tok:${P1}`, f: FAC, w: WEEK,
+        children: [{customerId: 'kid-a', days: daysInput([true, false, false, false, false, false], () => ({pickup: bad}))}],
+      });
+      expect(r.status).toBe(400);
+    }
+    // 場所 1 つの児童に 2 番目は無い
+    const r2 = await form({
+      action: 'submit', idToken: `tok:${P1}`, f: FAC, w: WEEK,
+      children: [{customerId: 'kid-b', days: daysInput([true, false, false, false, false, false], () => ({pickup: 1}))}],
+    });
+    expect(r2.status).toBe(400);
+    // 使わない日でも、登録の無い番号は断る（使わない日の場所は保存しない）
+    const r3 = await form({
+      action: 'submit', idToken: `tok:${P1}`, f: FAC, w: WEEK,
+      children: [{customerId: 'kid-a', days: DAYS.map((date) => ({date, use: false, pickup: 9}))}],
+    });
+    expect(r3.status).toBe(400);
+    expect(sub('kid-a')).toBeUndefined();
+    const ok = await form({
+      action: 'submit', idToken: `tok:${P1}`, f: FAC, w: WEEK,
+      children: [{customerId: 'kid-a', days: DAYS.map((date) => ({date, use: false, pickup: 1}))}],
+    });
+    expect(ok.status).toBe(200);
+    expect(JSON.stringify(sub('kid-a')!.days)).not.toContain('pickup');
+  });
+
+  it('古い入力ページ（場所を送らない）の申請も今までどおり受け付ける（場所は指定なし）', async () => {
+    // 古いページが送る形そのもの（pickup の項目が無い）
+    const old = daysInput([true, true, false, false, true, false], (i) => (i === 0 ? {typeId: 't6'} : {time: null, typeId: null}));
+    const r = await form({action: 'submit', idToken: `tok:${P1}`, f: FAC, w: WEEK, children: [
+      {customerId: 'kid-a', days: old},
+      {customerId: 'kid-b', days: old},
+    ]});
+    expect(r.status).toBe(200);
+    for (const k of ['kid-a', 'kid-b']) {
+      const d = sub(k)!.days as Array<Record<string, unknown>>;
+      expect(d.every((x) => !('pickup' in x) && !('pickupLabel' in x))).toBe(true);
+    }
+    // 読み込みの答えに足した項目（places・usual）は、古いページは読まない（今までの項目はそのまま）
+    const l = await form({action: 'load', idToken: `tok:${P1}`, f: FAC});
+    const k0 = (l.body.children as Array<Record<string, unknown>>)[0];
+    for (const key of ['customerId', 'name', 'types', 'submitted', 'submittedAt', 'late', 'days', 'lastWeek']) {
+      expect(k0).toHaveProperty(key);
+    }
+  });
+
+  it('「先週と同じ」: 先週の申請の場所を渡す（今は登録の無い番号・申請に場所が無い日は渡さない）', async () => {
+    const curWeek = '2026-W50';
+    db.seed(fcol('weeklySubmissions'), `${curWeek}_kid-a`, {
+      weekKey: curWeek, customerId: 'kid-a', status: 'submitted', revision: 1,
+      days: CUR.map((date, i) => ({
+        date, use: i < 4, typeId: null, typeName: null, time: null,
+        ...(i === 0 ? {pickup: 2} : i === 1 ? {pickup: 'none'} : i === 2 ? {pickup: 7} : {}),
+      })),
+    });
+    const r = await form({action: 'load', idToken: `tok:${P1}`, f: FAC});
+    const lw = (r.body.children as Array<{lastWeek: Array<Record<string, unknown>>}>)[0].lastWeek;
+    expect(lw[0]).toMatchObject({date: DAYS[0], use: true, pickup: 2});
+    expect(lw[1]).toMatchObject({date: DAYS[1], use: true, pickup: 'none'});
+    expect(lw[2].pickup).toBeUndefined(); // 今は登録の無い番号
+    expect(lw[3].pickup).toBeUndefined(); // 申請に場所が無い
+  });
+});
+
+describe('入力ページの実物の決まり（liff/public/form_logic.js）とつなぐ（2026-12-13）', () => {
+  // ページの決まりをそのまま読み込む（画面の部品は使わない）
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const Page = require('../../liff/public/form_logic.js') as {
+    initialState: (l: unknown) => unknown;
+    applyLastWeek: (s: unknown, l: unknown, c?: string) => unknown;
+    setDay: (s: unknown, c: string, d: string, p: Record<string, unknown>) => unknown;
+    validate: (s: unknown, l: unknown) => string[];
+    toPayload: (s: unknown, l: unknown, f: string, t: string) => Record<string, unknown>;
+  };
+  const loc = (address: string, label: string | null) => ({address, lat: null, lng: null, status: 'unresolved', label});
+  beforeEach(() => {
+    settings(ON);
+    kid('kid-a', {school: '架空小学校', grade: '小3', usualPickupIndex: 1,
+      transportLocations: [loc('架空市 一丁目', '自宅'), loc('架空市 二丁目', '祖父母宅'), loc('架空市 三丁目', '')]});
+    kid('kid-b', {school: ' 架空小学校 ', grade: '小1', transportLocations: [loc('架空市 四丁目', '自宅')]});
+  });
+
+  /** 読み込み → 先週と同じ → （変える）→ 送る を、ページの決まりで行う */
+  async function roundTrip(strip: boolean, edit?: (s: unknown) => unknown) {
+    const l = await form({action: 'load', idToken: `tok:${P1}`, f: FAC});
+    const body = JSON.parse(JSON.stringify(l.body)) as {children: Array<Record<string, unknown>>; week: {weekKey: string}};
+    // strip: 古い Function の答え（places・usual が無い）として読ませる
+    if (strip) for (const c of body.children) { delete c.places; delete c.usual; }
+    let s = Page.applyLastWeek(Page.initialState(body), body);
+    if (edit) s = edit(s);
+    expect(Page.validate(s, body)).toEqual([]);
+    const payload = Page.toPayload(s, body, FAC, `tok:${P1}`);
+    return {payload, res: await form(payload)};
+  }
+
+  it('新しいページ × 新しい Function: 選んだ場所が申請に入る（場所 1 つの児童は指定なし）', async () => {
+    const {res} = await roundTrip(false, (s) => Page.setDay(s, 'kid-a', DAYS[2], {pickup: 'none'}));
+    expect(res.status).toBe(200);
+    const a = sub('kid-a')!.days as Array<Record<string, unknown>>;
+    expect(a.filter((d) => d.use).map((d) => d.pickup)).toEqual([1, 'none', 1]);
+    const b = sub('kid-b')!.days as Array<Record<string, unknown>>;
+    expect(b.some((d) => 'pickup' in d)).toBe(false);
+  });
+
+  it('新しいページ × 古い Function（Function をあとに出す）: 場所を送らず、今までと同じ申請になる', async () => {
+    const {payload, res} = await roundTrip(true);
+    expect(JSON.stringify(payload)).not.toContain('pickup');
+    expect(res.status).toBe(200);
+    for (const k of ['kid-a', 'kid-b']) {
+      expect((sub(k)!.days as Array<Record<string, unknown>>).some((d) => 'pickup' in d)).toBe(false);
+    }
+  });
+});
