@@ -357,6 +357,15 @@ async function runApp() {
   await linkByCode(P(5), wait1.id, fid);
   await linkByCode(P(6), wait2.id, fid);
   await linkByCode(P(9), blocked.id, fid); // ブロック中 → LINE 未連携
+  // お迎え場所（2026-12-13）: 場所 3 つ・場所 1 つ・ふだんはお迎えなし の児童を、保護者 as=7 につなぐ
+  const used = new Set([s1, s2, two, late, wait1, wait2, blocked].map((d) => d.id));
+  const rest = kids.filter((d) => !used.has(d.id));
+  const nLoc = (d) => (d.data().transportLocations ?? []).filter((l) => l && l.address).length;
+  const k3 = rest.find((d) => nLoc(d) === 3 && d.data().usualNoPickup !== true);
+  const k1 = rest.find((d) => nLoc(d) === 1 && d.data().usualNoPickup !== true);
+  const kn = rest.find((d) => d.data().usualNoPickup === true);
+  if (!k3 || !k1 || !kn) throw new Error('お迎え場所の確かめに使う児童が見つかりません（seed を先に）');
+  for (const d of [k3, k1, kn]) await linkByCode(P(7), d.id, fid);
   await processWebhookEvents(db, TOKEN, [unfollowEv(P(9))], SECRET);
   const week = wk.targetWeekOf(now);
   // 段3-B: 承認の画面のダミー。来週の予定（seed が定期利用曜日から作る）を見て選ぶ
@@ -442,6 +451,7 @@ async function runApp() {
       'as=1': `${s1.data().name}・${s2.data().name}（きょうだい）`,
       'as=2 / as=3': `${two.data().name}（保護者 2 人）`,
       'as=4': late.data().name, 'as=5': wait1.data().name, 'as=6': wait2.data().name,
+      'as=7': `${k3.data().name}（場所 3 つ）・${k1.data().name}（場所 1 つ）・${kn.data().name}（ふだんはお迎えなし）`,
     },
   }));
   const hits = await rawIdOutsideContacts(fid);

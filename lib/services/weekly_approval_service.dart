@@ -8,6 +8,7 @@ import '../data/audit.dart' show AuditStamp, readTimestamp;
 import '../data/facility_context.dart';
 import '../data/staff_session.dart';
 import '../models/customer.dart';
+import '../models/pickup_choice.dart';
 import '../models/weekly_schedule.dart';
 import '../models/weekly_submission.dart';
 import '../data/fs_values.dart';
@@ -29,6 +30,9 @@ enum ApprovalChange {
 
   /// 利用のまま、お迎えの時刻が変わる
   time('時刻が変わる'),
+
+  /// 利用のまま、お迎え先だけが変わる（2026-12-13）
+  place('お迎え先が変わる'),
 
   /// 変わらない
   none('変わらない');
@@ -67,6 +71,12 @@ class ApprovalDayView {
   /// 今の予定の文（「予定なし」「お休み」「利用（お迎え 14:40）」）
   final String currentText;
 
+  /// 今の予定のお迎え先（予定に無ければ、その日に使われるお迎え先。児童が見つからなければ null）
+  final PickupChoice? currentPickup;
+
+  /// 申請どおりに承認すると、お迎え先が変わる（申請に場所があり、今の予定と違う）
+  final bool placeChanged;
+
   /// 申請どおりに承認したときに入れる内容
   final WeeklyDayDecision? proposed;
   final ApprovalChange change;
@@ -88,6 +98,8 @@ class ApprovalDayView {
     required this.request,
     required this.entry,
     required this.currentText,
+    this.currentPickup,
+    this.placeChanged = false,
     required this.proposed,
     required this.change,
     required this.warnings,
@@ -105,7 +117,10 @@ class ApprovalDayView {
     final p = previous, r = request;
     if (p == null || r == null) return false;
     if (p.skipped) return true;
-    return p.use != r.use || p.typeId != r.typeId || p.time != r.time;
+    return p.use != r.use ||
+        p.typeId != r.typeId ||
+        p.time != r.time ||
+        (r.use && r.pickup != null && p.pickup != r.pickup);
   }
 }
 
@@ -200,10 +215,12 @@ class WeeklyApprovalService {
     return [for (var i = 0; i < 6; i++) DateTime(m.year, m.month, m.day + i)];
   }
 
-  /// 申請どおりに承認したときに入れる内容（お迎えの時刻は、時刻 → 型の下校時刻 + 迎えに行くまで）
+  /// 申請どおりに承認したときに入れる内容（お迎えの時刻は、時刻 → 型の下校時刻 + 迎えに行くまで。
+  /// お迎え先は申請に場所があり、今も登録のある番号のときだけ）
   static WeeklyDayDecision proposedOf(WeeklySubmissionDay r, Customer? c,
       {WeeklyDecisionKind kind = WeeklyDecisionKind.approved}) {
     if (!r.use) return WeeklyDayDecision(decision: kind, use: false);
+    final pk = usablePickup(c, r.pickup);
     return WeeklyDayDecision(
       decision: kind,
       use: true,
@@ -211,7 +228,16 @@ class WeeklyApprovalService {
       typeName: r.typeName,
       time: r.time,
       pickupTime: pickupTimeOf(c, typeId: r.typeId, time: r.time),
+      pickup: pk,
+      pickupLabel: pk == null ? null : (r.pickupLabel ?? pickupPlaceLabel(c, pk)),
     );
+  }
+
+  /// 予定に入れられるお迎え先か（お迎えなし・児童に登録のある番号）。入れられなければ null
+  static PickupChoice? usablePickup(Customer? c, PickupChoice? p) {
+    if (p == null || c == null) return null;
+    if (p.isNone) return p;
+    return p.index! < c.transportLocations.length ? p : null;
   }
 
   /// お迎えの時刻（時刻があればそれ。型なら学校の表から。無ければ null）
@@ -245,6 +271,10 @@ class WeeklyApprovalService {
                   ? '利用'
                   : '利用（お迎え $curPickup）';
       final proposed = r == null ? null : proposedOf(r, c);
+      // 今の予定のお迎え先（予定に無ければ、その日に使われるお迎え先＝前回・ふだん）
+      final curPlace = c == null ? null : ws.pickupFor(c, entry, date);
+      final placeChanged =
+          r != null && r.use && proposed?.pickup != null && proposed!.pickup != curPlace;
       var change = ApprovalChange.none;
       if (r != null) {
         if (r.use && !active) {
@@ -253,6 +283,8 @@ class WeeklyApprovalService {
           change = ApprovalChange.rest;
         } else if (r.use && proposed?.pickupTime != null && proposed!.pickupTime != curPickup) {
           change = ApprovalChange.time;
+        } else if (placeChanged) {
+          change = ApprovalChange.place;
         }
       }
       final activeCount = ws.getEntriesForDate(date).length;
@@ -269,12 +301,21 @@ class WeeklyApprovalService {
           _staffEdited(entry, c, date) && !_matchesPrevious(entry, prev[key], curPickup)) {
         warnings.add(ApprovalWarning.staffChanged);
       }
+      // お迎え先: 職員がその日の予定で選んだお迎え先と違う（時間割の入力の「お迎えなし」と、
+      // 前に承認して入れたお迎え先は除く）。まとめての承認に入れない
+      if (placeChanged && entry != null && entry.explicitPickup != null &&
+          !(entry.noPickup && entry.pickupTimeSource == PickupTimeSource.schoolNone) &&
+          prev[key]?.pickup != entry.explicitPickup) {
+        warnings.add(ApprovalWarning.staffChanged);
+      }
       days.add(ApprovalDayView(
         date: date,
         dateKey: key,
         request: r,
         entry: entry,
         currentText: currentText,
+        currentPickup: curPlace,
+        placeChanged: placeChanged,
         proposed: proposed,
         change: change,
         warnings: warnings,
@@ -437,8 +478,9 @@ class WeeklyApprovalService {
               'status': WeeklyScheduleService.useStatusFor(c, day).name,
               'plannedStartTime': times?.$1,
               'plannedEndTime': times?.$2,
-              'transportLocationIndex': null,
-              'noPickup': false,
+              // お迎え先（2026-12-13）: 申請・職員の直しで決めたものがあれば入れる
+              'transportLocationIndex': dec.pickup == null || dec.pickup!.isNone ? null : dec.pickup!.index,
+              'noPickup': dec.pickup?.isNone ?? false,
               'note': null,
               'pickupTime': dec.pickupTime,
               'pickupTimeSource': dec.pickupTime == null ? null : PickupTimeSource.guardian,
@@ -456,6 +498,13 @@ class WeeklyApprovalService {
               if (cur['noPickup'] == true && cur['pickupTimeSource'] == PickupTimeSource.schoolNone) {
                 up['noPickup'] = false;
               }
+            }
+            // お迎え先（2026-12-13）: 決めたものがあれば、その日のお迎え先を変える（お迎えなしを含む）。
+            // 無い（申請に場所が無い）ときは、予定のお迎え先を変えない
+            final pk = dec.pickup;
+            if (pk != null) {
+              up['transportLocationIndex'] = pk.isNone ? null : pk.index;
+              up['noPickup'] = pk.isNone;
             }
             tx.update(ref, {...up, ...entryStamp.toFields()});
           }

@@ -156,8 +156,15 @@ class _WeeklySubmissionPageState extends State<_WeeklySubmissionPage> {
                     child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                       SizedBox(width: 84, child: Text(_dayLabel(d.date), style: const TextStyle(fontWeight: FontWeight.w700))),
                       Expanded(
-                          child: Text(d.text,
-                              style: TextStyle(color: d.use ? null : AppColors.onSurfaceVariant))),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(d.text, style: TextStyle(color: d.use ? null : AppColors.onSurfaceVariant)),
+                        // お迎え場所（2026-12-13。申請に場所が無ければ「指定なし」）
+                        if (d.use)
+                          Text(
+                              'お迎え場所: ${d.pickup == null ? '指定なし' : pickupPlaceLabel(CustomerService.instance.getCustomerById(row.customerId), d.pickup!, snapshot: d.pickupLabel)}',
+                              key: Key('weeklyDetailPlace_${d.date}'),
+                              style: const TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant)),
+                      ])),
                     ]),
                   ),
                 const SizedBox(height: 8),

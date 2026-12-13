@@ -1,5 +1,8 @@
 import 'package:flutter/foundation.dart';
 
+import 'customer.dart';
+import 'pickup_choice.dart';
+
 /// 週の提出（段3-A。2026-12-10）。facilities/{f}/weeklySubmissions/{週}_{児童}。
 ///
 /// 保護者の入力ページ（LIFF）から Functions（functions/src/weeklyRequest.ts）が書く「申請」。
@@ -40,6 +43,25 @@ enum WeeklySubmissionState {
   bool get hasRequest => waitingApproval || this == partial || this == approved || this == skipped;
 }
 
+/// お迎え場所の保存の値（2026-12-13）: 場所の番号（Customer.transportLocations の番号）か 'none'（お迎えなし）。
+/// 無い（null）は「指定なし」（古い入力ページの申請・選ぶ欄を出さない児童）
+Object? pickupToField(PickupChoice? p) => p == null ? null : (p.isNone ? 'none' : p.index);
+
+PickupChoice? pickupFromField(Object? v) {
+  if (v == 'none') return const PickupChoice.none();
+  if (v is int && v >= 0) return PickupChoice.location(v);
+  if (v is num && v >= 0 && v == v.roundToDouble()) return PickupChoice.location(v.toInt());
+  return null;
+}
+
+/// お迎え場所の表示（職員の画面。場所の呼び名、無ければ「送迎場所N」。今は登録の無い番号は写しの呼び名に印）
+String pickupPlaceLabel(Customer? c, PickupChoice p, {String? snapshot}) {
+  if (p.isNone) return PickupChoice.noneLabel;
+  final i = p.index!;
+  if (c != null && i < c.transportLocations.length) return c.transportPlaceName(i);
+  return '${snapshot ?? '送迎場所${i + 1}'}（今は登録が無い）';
+}
+
 /// 提出の 1 日（使う／使わないと時間割）
 @immutable
 class WeeklySubmissionDay {
@@ -50,8 +72,20 @@ class WeeklySubmissionDay {
 
   /// 保護者が入れたお迎えの時刻（型を選んだときは null）
   final String? time;
+
+  /// 保護者が選んだお迎え場所（2026-12-13。null は「指定なし」＝予定のお迎え先を変えない）
+  final PickupChoice? pickup;
+
+  /// 申請したときの場所の呼び名の写し（保護者のページの呼び名。無ければ null）
+  final String? pickupLabel;
   const WeeklySubmissionDay(
-      {required this.date, required this.use, this.typeId, this.typeName, this.time});
+      {required this.date,
+      required this.use,
+      this.typeId,
+      this.typeName,
+      this.time,
+      this.pickup,
+      this.pickupLabel});
 
   /// 一覧・詳しくの文
   String get text {
@@ -70,6 +104,8 @@ class WeeklySubmissionDay {
       typeId: s(x['typeId']),
       typeName: s(x['typeName']),
       time: s(x['time']),
+      pickup: x['use'] == true ? pickupFromField(x['pickup']) : null,
+      pickupLabel: s(x['pickupLabel']),
     );
   }
 }
@@ -112,6 +148,12 @@ class WeeklyDayDecision {
   /// 予定に入れたお迎えの時刻（型なら下校時刻 + 迎えに行くまでの分。入れなかったら null）
   final String? pickupTime;
 
+  /// 予定に入れたお迎え先（2026-12-13。null は予定のお迎え先を変えない）
+  final PickupChoice? pickup;
+
+  /// そのお迎え先の呼び名の写し（保護者への知らせに使う）
+  final String? pickupLabel;
+
   const WeeklyDayDecision({
     required this.decision,
     required this.use,
@@ -119,6 +161,8 @@ class WeeklyDayDecision {
     this.typeName,
     this.time,
     this.pickupTime,
+    this.pickup,
+    this.pickupLabel,
   });
 
   bool get skipped => decision == WeeklyDecisionKind.skipped;
@@ -130,6 +174,9 @@ class WeeklyDayDecision {
         'typeName': typeName,
         'time': time,
         'pickupTime': pickupTime,
+        // お迎え先は決めたときだけ書く（今までの承認と同じ形を保つ）
+        if (pickup != null) 'pickup': pickupToField(pickup),
+        if (pickup != null) 'pickupLabel': pickupLabel,
       };
 
   static WeeklyDayDecision? read(Object? x) {
@@ -144,6 +191,8 @@ class WeeklyDayDecision {
       typeName: s(x['typeName']),
       time: s(x['time']),
       pickupTime: s(x['pickupTime']),
+      pickup: pickupFromField(x['pickup']),
+      pickupLabel: s(x['pickupLabel']),
     );
   }
 
@@ -163,10 +212,11 @@ class WeeklyDayDecision {
       other.use == use &&
       other.typeId == typeId &&
       other.time == time &&
-      other.pickupTime == pickupTime;
+      other.pickupTime == pickupTime &&
+      other.pickup == pickup;
 
   @override
-  int get hashCode => Object.hash(decision, use, typeId, time, pickupTime);
+  int get hashCode => Object.hash(decision, use, typeId, time, pickupTime, pickup);
 }
 
 /// 職員の承認（段3-B。approval の欄）

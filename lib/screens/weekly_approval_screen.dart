@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../data/staff_session.dart';
+import '../models/customer.dart';
+import '../models/pickup_choice.dart';
 import '../models/weekly_submission.dart';
 import '../services/customer_service.dart';
 import '../services/line_service.dart';
@@ -353,6 +355,16 @@ class _ApprovalDetailPageState extends State<_ApprovalDetailPage> {
     if (dec != null && mounted) _decide(v, d, dec);
   }
 
+  /// 「申請: 祖父母宅 → 今の予定: 自宅」（申請に場所が無ければ「申請: 指定なし（今の予定のまま）」）
+  String _placeCompare(Customer? c, ApprovalDayView d) {
+    final r = d.request!;
+    final asked = r.pickup == null
+        ? '指定なし（今の予定のまま）'
+        : pickupPlaceLabel(c, r.pickup!, snapshot: r.pickupLabel);
+    final cur = d.currentPickup == null ? '—' : pickupPlaceLabel(c, d.currentPickup!);
+    return '申請: $asked ／ 今の予定: $cur';
+  }
+
   Widget _line(String label, String text, {Key? key, Color? color}) => Padding(
         padding: const EdgeInsets.only(top: 2),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -382,6 +394,9 @@ class _ApprovalDetailPageState extends State<_ApprovalDetailPage> {
             if (d.request != null && d.decided == null)
               _chip(d.change.label, d.change == ApprovalChange.none ? AppColors.onSurfaceVariant : AppColors.info,
                   key: Key('approvalChange_$k')),
+            // お迎え先も変わる（足す・時刻が変わるの日。お迎え先だけが変わる日は上の印）
+            if (d.request != null && d.decided == null && d.placeChanged && d.change != ApprovalChange.place)
+              _chip(ApprovalChange.place.label, AppColors.info, key: Key('approvalPlaceChange_$k')),
             for (final w in d.warnings)
               if (d.decided == null)
                 _chip(
@@ -397,7 +412,14 @@ class _ApprovalDetailPageState extends State<_ApprovalDetailPage> {
           const SizedBox(height: 4),
           _line('申請', d.request?.text ?? '申請なし', key: Key('approvalRequest_$k')),
           _line('今の予定', d.currentText, key: Key('approvalCurrent_$k')),
-          if (d.decided != null) _line('決めた内容', d.decided!.text, key: Key('approvalDecidedText_$k')),
+          // お迎え先（2026-12-13）: 申請の場所と今の予定の場所を並べる（使う日だけ）
+          if (d.request?.use == true)
+            _line('お迎え先', _placeCompare(v.customer, d),
+                key: Key('approvalPlace_$k'), color: d.placeChanged && d.decided == null ? AppColors.info : null),
+          if (d.decided != null)
+            _line('決めた内容',
+                '${d.decided!.text}${d.decided!.use && d.decided!.pickup != null ? '・お迎え先 ${pickupPlaceLabel(v.customer, d.decided!.pickup!, snapshot: d.decided!.pickupLabel)}' : ''}',
+                key: Key('approvalDecidedText_$k')),
           if (d.previous != null && v.submission.resubmittedAfterApproval)
             _line('前の承認', '${d.previous!.text}${d.changedSincePrevious ? '（申請が変わった）' : ''}',
                 key: Key('approvalPrevious_$k'),
@@ -544,6 +566,32 @@ class _ModifyDialogState extends State<_ModifyDialog> {
   late String? _typeId = widget.day.request?.typeId;
   late String? _time = widget.day.request?.time;
 
+  /// お迎え先（2026-12-13）。null は「今の予定のまま」（申請に場所が無いときだけ選べる）
+  late PickupChoice? _pickup =
+      WeeklyApprovalService.usablePickup(widget.view.customer, widget.day.request?.pickup) ??
+          (widget.day.request?.pickup == null ? null : widget.day.currentPickup);
+
+  /// 申請に場所がある（「今の予定のまま」を出さない。保護者の申請に答えるため、場所を決める）
+  bool get _askedPlace => widget.day.request?.pickup != null;
+
+  Widget _placeChips(Customer? c) {
+    final opts = <(String, PickupChoice?)>[
+      if (!_askedPlace) ('今の予定のまま', null),
+      for (var i = 0; i < (c?.transportLocations.length ?? 0); i++)
+        (c!.transportPlaceName(i), PickupChoice.location(i)),
+      (PickupChoice.noneLabel, const PickupChoice.none()),
+    ];
+    return Wrap(spacing: 8, runSpacing: 4, children: [
+      for (final (label, value) in opts)
+        ChoiceChip(
+          key: Key(value == null ? 'modifyPlaceKeep' : value.isNone ? 'modifyPlaceNone' : 'modifyPlace_${value.index}'),
+          label: Text(label),
+          selected: _pickup == value,
+          onSelected: (_) => setState(() => _pickup = value),
+        ),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.view.customer;
@@ -602,6 +650,10 @@ class _ModifyDialogState extends State<_ModifyDialog> {
                 });
               },
             ),
+            const SizedBox(height: 8),
+            const Text('お迎え先', style: TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant)),
+            const SizedBox(height: 4),
+            _placeChips(c),
           ],
         ]),
       ),
@@ -621,6 +673,8 @@ class _ModifyDialogState extends State<_ModifyDialog> {
                       typeName: t?.name,
                       time: _time,
                       pickupTime: WeeklyApprovalService.pickupTimeOf(c, typeId: t?.id, time: _time),
+                      pickup: _pickup,
+                      pickupLabel: _pickup == null ? null : pickupPlaceLabel(c, _pickup!),
                     )
                   : const WeeklyDayDecision(decision: WeeklyDecisionKind.modified, use: false),
             );
