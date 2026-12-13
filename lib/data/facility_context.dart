@@ -41,6 +41,15 @@ class FsPaths {
   /// 時間割の入力（段2）: facilities/{facilityId}/schoolDayChoices/{YYYY-MM-DD}_{学校と学年の印}
   static const String schoolDayChoices = 'schoolDayChoices';
 
+  /// 運転日誌（2026-12-13）: facilities/{facilityId}/drivingLogs/{ルートと同じ ID | {日付}_manual_{ランダム}}
+  static const String drivingLogs = 'drivingLogs';
+
+  /// 運転日誌の直しの記録: drivingLogs/{ID}/edits/{ランダム}（作るだけ）
+  static const String drivingLogEdits = 'edits';
+
+  /// 車ごとの前回のメーターの数字: facilities/{facilityId}/vehicleOdometers/{車の番号}
+  static const String vehicleOdometers = 'vehicleOdometers';
+
   /// settings コレクション内の唯一のドキュメント ID
   static const String settingsDocId = 'app';
 }

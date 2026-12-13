@@ -24,6 +24,8 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
+  Timestamp,
 } from 'firebase/firestore';
 
 const PROJECT = 'demo-linkday-rules';
@@ -335,7 +337,8 @@ describe('既存ルールの回帰（変えていないこと）', () => {
 // ════════════════════════════════════════════════════════════════
 
 describe('条件A: 誰でもアカウントを作れても、有効な所属が無ければ何も読めず何も書けない', () => {
-  const FACILITY_COLS = [...BUSINESS, 'staffAccounts', 'loginHistory', 'dailyJournals', 'supportPlans', 'dayConfirmations'];
+  const FACILITY_COLS = [...BUSINESS, 'staffAccounts', 'loginHistory', 'dailyJournals', 'supportPlans', 'dayConfirmations',
+    'drivingLogs', 'vehicleOdometers'];
   const existingId = (c) =>
     c === 'staffAccounts' ? 'haru' : c === 'loginHistory' ? 'h1' : c === 'dailyJournals' ? JOURNAL_PAST
       : c === 'supportPlans' ? 'agreed1' : 'd1';
@@ -1446,5 +1449,156 @@ describe('週の申請の承認（段3-B。2026-12-10）', () => {
     await assertFails(deleteDoc(doc(memberA(), S(`${W}_d1`))));
     await assertFails(updateDoc(doc(memberB(), S(`${W}_d1`)), audited({ approval: approval() })));
     await assertFails(updateDoc(doc(noMembership(), S(`${W}_d1`)), audited({ approval: approval() })));
+  });
+});
+
+// ════════════════════════════════════════════════════════════════
+// 運転日誌（2026-12-13 段1）
+// ════════════════════════════════════════════════════════════════
+describe('運転日誌（2026-12-13）', () => {
+  const D = '2026-12-14';
+  const PLAN = `${D}_pickup_0`;
+  const MANUAL = `${D}_manual_abc123def456`;
+  const L = (id) => `facilities/${FAC}/drivingLogs/${id}`;
+  const E = (id, e) => `facilities/${FAC}/drivingLogs/${id}/edits/${e}`;
+  const O = (v) => `facilities/${FAC}/vehicleOdometers/${v}`;
+  const t = (h, m) => Timestamp.fromDate(new Date(2026, 11, 14, h, m));
+  const log = (extra = {}) => ({
+    date: D, kind: 'pickup', vehicleIndex: 0, vehicleName: '車両A', trip: 1, source: 'plan',
+    routeId: 'r-1', driverStaffId: 's-1', driverName: '職員 冬子', departedAt: t(16, 5),
+    returnedAt: null, odometer: null, prevOdometer: null,
+    riders: [], planned: [{ customerId: 'c1', name: '架空 一郎' }], note: '', voided: false,
+    editCount: 0, lastEditId: null, ...extra,
+  });
+  const created = (extra = {}, staff = audited) => ({ ...staff(log(extra)), createdAt: serverTimestamp() });
+  const returned = { returnedAt: t(17, 10), odometer: 12354, prevOdometer: 12345,
+    riders: [{ customerId: 'c1', name: '架空 一郎' }] };
+  const odo = (extra = {}) => audited({ vehicleIndex: 0, vehicleName: '車両A', odometer: 12354,
+    at: t(17, 10), logId: PLAN, ...extra });
+  const editDoc = (extra = {}) => ({ ...audited({ logId: PLAN, changes: [{ field: 'odometer', before: '12,354', after: '12,355' }],
+    reason: '', ...extra }), createdAt: serverTimestamp() });
+  /** 帰社したあとの運行を置く（ルール無視） */
+  const seedReturned = async (id = PLAN, extra = {}) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), L(id)), { ...log({ ...returned, ...extra }), createdAt: t(16, 5) });
+  });
+
+  test('出発（作る）・帰社（前回の数字と一緒に）・読むことができる。手で始めた運行も', async () => {
+    const db = memberA();
+    await assertSucceeds(setDoc(doc(db, L(PLAN)), created()));
+    const b = writeBatch(db);
+    b.set(doc(db, L(PLAN)), audited(log(returned)), { merge: true });
+    b.set(doc(db, O(0)), odo(), { merge: true });
+    await assertSucceeds(b.commit());
+    await assertSucceeds(getDoc(doc(db, L(PLAN))));
+    await assertSucceeds(getDocs(query(collection(db, `facilities/${FAC}/drivingLogs`),
+      where('date', '>=', '2026-12-01'), where('date', '<=', '2026-12-31'))));
+    await assertSucceeds(getDoc(doc(db, O(0))));
+    await assertSucceeds(setDoc(doc(db, L(MANUAL)), created({ source: 'manual', kind: 'dropoff', routeId: null })));
+    await assertSucceeds(setDoc(doc(db, L(`${D}_dropoff_1_t2`)), created({ kind: 'dropoff', vehicleIndex: 1, trip: 2 })));
+  });
+
+  test('運転した人は押した担当者と別の人でもよい（個人アカウントの記録は本人のまま）', async () => {
+    const p = personal('haru');
+    await assertSucceeds(setDoc(doc(p, L(PLAN)), { ...by('haru', log({ driverStaffId: 'boss', driverName: '管理 一郎' })), createdAt: serverTimestamp() }));
+    await assertFails(setDoc(doc(p, L(MANUAL)), { ...by('boss', log({ source: 'manual' })), createdAt: serverTimestamp() }));
+  });
+
+  test('文書 ID・項目の形が違うものは拒否', async () => {
+    const db = memberA();
+    for (const id of ['2026-12-14', `${D}_pickup_x`, `${D}_walk_0`, `2026-12-15_pickup_0`, `${D}_manual_ab`, `${D}_manual_a/b`.replace('/', '-')]) {
+      await assertFails(setDoc(doc(db, L(id)), created()));
+    }
+    await assertFails(setDoc(doc(db, L(MANUAL)), created()));            // 手で始めた ID に計画の印
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ source: 'manual' })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ extra: 1 })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ kind: 'other' })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ odometer: -1 })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ odometer: 1.5 })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ prevOdometer: 10000000 })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ riders: Array.from({ length: 31 }, (_, i) => ({ customerId: `c${i}`, name: 'x' })) })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ note: 'x'.repeat(501) })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ departedAt: '16:05' })));
+    // 帰社にはメーターの数字と出発が要る
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ returnedAt: t(17, 0) })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ returnedAt: t(17, 0), odometer: 1, departedAt: null })));
+    // 作るときは直しの記録なし・取り消しなし・作成日時と担当者の記録が要る
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ editCount: 1 })));
+    await assertFails(setDoc(doc(db, L(PLAN)), created({ voided: true })));
+    await assertFails(setDoc(doc(db, L(PLAN)), audited(log())));
+    await assertFails(setDoc(doc(db, L(PLAN)), { ...log(), createdAt: serverTimestamp() }));
+  });
+
+  test('帰社したあとの行は、同じ書き込みで直しの記録を作らないと直せない', async () => {
+    await seedReturned();
+    const db = memberA();
+    // 直しの記録なし
+    await assertFails(updateDoc(doc(db, L(PLAN)), audited({ odometer: 12355 })));
+    // 数だけ増やして記録を作らない
+    await assertFails(updateDoc(doc(db, L(PLAN)), audited({ odometer: 12355, editCount: 1, lastEditId: 'e1' })));
+    // 記録だけ作る（運転日誌の最後の直しの記録になっていない）
+    await assertFails(setDoc(doc(db, E(PLAN, 'e1')), editDoc()));
+    // 一緒に書けば通る
+    const b = writeBatch(db);
+    b.set(doc(db, L(PLAN)), audited(log({ ...returned, odometer: 12355, editCount: 1, lastEditId: 'e1' })), { merge: true });
+    b.set(doc(db, E(PLAN, 'e1')), editDoc());
+    await assertSucceeds(b.commit());
+    await assertSucceeds(getDocs(collection(db, `facilities/${FAC}/drivingLogs/${PLAN}/edits`)));
+    // 2 つ飛ばしは不可
+    const b2 = writeBatch(db);
+    b2.set(doc(db, L(PLAN)), audited(log({ ...returned, editCount: 3, lastEditId: 'e3' })), { merge: true });
+    b2.set(doc(db, E(PLAN, 'e3')), editDoc());
+    await assertFails(b2.commit());
+    // 直しの記録は書き換え・削除できない
+    await assertFails(updateDoc(doc(db, E(PLAN, 'e1')), audited({ reason: '書き換え' })));
+    await assertFails(deleteDoc(doc(db, E(PLAN, 'e1'))));
+    await assertFails(deleteDoc(doc(personal('boss'), E(PLAN, 'e1'))));
+  });
+
+  test('取り消しの印も直しの記録と一緒。取り消した行も記録なしでは戻せない', async () => {
+    await seedReturned();
+    const db = memberA();
+    await assertFails(updateDoc(doc(db, L(PLAN)), audited({ voided: true })));
+    const b = writeBatch(db);
+    b.set(doc(db, L(PLAN)), audited(log({ ...returned, voided: true, editCount: 1, lastEditId: 'v1' })), { merge: true });
+    b.set(doc(db, E(PLAN, 'v1')), editDoc({ changes: [{ field: 'voided', before: '取り消しなし', after: '取り消し' }] }));
+    await assertSucceeds(b.commit());
+    await assertFails(updateDoc(doc(db, L(PLAN)), audited({ voided: false })));
+  });
+
+  test('どの運行か・作成日時は変えられない。削除は誰もできない', async () => {
+    await seedReturned();
+    const db = memberA();
+    for (const [k, v] of [['date', '2026-12-15'], ['kind', 'dropoff'], ['vehicleIndex', 1], ['trip', 2], ['routeId', 'r-2'], ['source', 'manual']]) {
+      const b = writeBatch(db);
+      b.set(doc(db, L(PLAN)), audited(log({ ...returned, [k]: v, editCount: 1, lastEditId: `k-${k}` })), { merge: true });
+      b.set(doc(db, E(PLAN, `k-${k}`)), editDoc());
+      await assertFails(b.commit());
+    }
+    await assertFails(deleteDoc(doc(db, L(PLAN))));
+    await assertFails(deleteDoc(doc(personal('boss'), L(PLAN))));
+  });
+
+  test('車ごとの前回の数字: 形の違うもの・番号の違うものは拒否。削除はできない', async () => {
+    const db = memberA();
+    await assertSucceeds(setDoc(doc(db, O(0)), odo()));
+    await assertFails(setDoc(doc(db, O(1)), odo()));
+    await assertFails(setDoc(doc(db, O('car-a')), odo()));
+    await assertFails(setDoc(doc(db, O(0)), odo({ odometer: -5 })));
+    await assertFails(setDoc(doc(db, O(0)), odo({ odometer: '12354' })));
+    await assertFails(setDoc(doc(db, O(0)), odo({ extra: 1 })));
+    await assertFails(setDoc(doc(db, O(0)), { vehicleIndex: 0, vehicleName: '車両A', odometer: 1, at: null, logId: null }));
+    await assertFails(deleteDoc(doc(db, O(0))));
+  });
+
+  test('所属の無い・無効・他事業所のアカウントは読めない・書けない', async () => {
+    await seedReturned();
+    for (const db of [unauth(), noMembership(), memberB(), unregisteredGoogle(), selfMadePassword(), personal('natsu'), personal('aki')]) {
+      await assertFails(getDoc(doc(db, L(PLAN))));
+      await assertFails(getDocs(collection(db, `facilities/${FAC}/drivingLogs`)));
+      await assertFails(getDocs(collection(db, `facilities/${FAC}/drivingLogs/${PLAN}/edits`)));
+      await assertFails(setDoc(doc(db, L(MANUAL)), created({ source: 'manual' })));
+      await assertFails(setDoc(doc(db, O(0)), odo()));
+      await assertFails(getDoc(doc(db, O(0))));
+    }
   });
 });

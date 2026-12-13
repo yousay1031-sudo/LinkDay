@@ -144,6 +144,7 @@ service cloud.firestore {
     // ルールは「どれか 1 つが許せば通る」ため、汎用のルールに残すと専用の条件を素通りする）
     function OWN_RULE_COLLECTIONS() {
       return ACCOUNT_COLLECTIONS().concat(['dailyJournals', 'supportPlans', 'dayConfirmations'])
+        .concat(['drivingLogs', 'vehicleOdometers'])
         .concat(LINE_FACILITY_COLLECTIONS());
     }
 
@@ -304,6 +305,85 @@ service cloud.firestore {
         && d.staff is list && d.staff.size() <= 100
         && d.activities is list && d.activities.size() <= 50
         && d.note is string && d.note.size() <= 4000;
+    }
+
+    // ── 運転日誌（2026-12-13）─────────────────────────────────
+    // 文書 ID: 送迎計画のルートからの運行は {日付}_{pickup|dropoff}_{車}（2 便からは _t{便}）、
+    // 計画に無い運行は {日付}_manual_{ランダム}。項目は lib/models/driving_log.dart と一致させる。
+    // 時刻（出発・帰社）は押したときの端末の時刻なので、サーバーの時刻とは比べない。
+    function validDrivingLog(logId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['date', 'kind', 'vehicleIndex', 'vehicleName', 'trip', 'source',
+             'routeId', 'driverStaffId', 'driverName', 'departedAt', 'returnedAt', 'odometer',
+             'prevOdometer', 'riders', 'planned', 'note', 'voided', 'editCount', 'lastEditId',
+             'createdAt', 'updatedAt', 'updatedByStaffId', 'updatedByStaffName'])
+        && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && logId.matches(d.date + '_((pickup|dropoff)_[0-9]+(_t[0-9]+)?|manual_[A-Za-z0-9]{6,40})')
+        && d.kind in ['pickup', 'dropoff']
+        && d.source in ['plan', 'manual']
+        && (d.source == 'manual') == logId.matches('.*_manual_.*')
+        && d.vehicleIndex is int && d.vehicleIndex >= 0 && d.vehicleIndex <= 9
+        && d.vehicleName is string && d.vehicleName.size() <= 40
+        && d.trip is int && d.trip >= 1 && d.trip <= 9
+        && (d.routeId == null || (d.routeId is string && d.routeId.size() <= 80))
+        && (d.driverStaffId == null || d.driverStaffId is string)
+        && d.driverName is string && d.driverName.size() <= 60
+        && (d.departedAt == null || d.departedAt is timestamp)
+        && (d.returnedAt == null
+          || (d.returnedAt is timestamp && d.departedAt is timestamp && d.odometer is int))
+        && (d.odometer == null || (d.odometer is int && d.odometer >= 0 && d.odometer <= 9999999))
+        && (d.prevOdometer == null
+          || (d.prevOdometer is int && d.prevOdometer >= 0 && d.prevOdometer <= 9999999))
+        && d.riders is list && d.riders.size() <= 30
+        && d.planned is list && d.planned.size() <= 30
+        && d.note is string && d.note.size() <= 500
+        && d.voided is bool
+        && d.editCount is int && d.editCount >= 0
+        && (d.lastEditId == null || d.lastEditId is string);
+    }
+
+    function drivingLogEditPath(facilityId, logId, editId) {
+      return /databases/$(database)/documents/facilities/$(facilityId)/drivingLogs/$(logId)/edits/$(editId);
+    }
+
+    // 直すとき: どの運行か（日付・種類・車・便・元のルート）と作成日時は変えられない。
+    // 直しの記録の数を 1 つ増やすなら、同じ書き込みで直しの記録を作っていること。
+    // 帰社したあとの行・取り消した行は、直しの記録なしでは変えられない。
+    function drivingLogUpdateOk(facilityId, logId) {
+      let d = request.resource.data;
+      let r = resource.data;
+      return !d.diff(r).affectedKeys()
+               .hasAny(['createdAt', 'date', 'kind', 'source', 'vehicleIndex', 'trip', 'routeId'])
+        && (d.editCount != r.editCount
+          ? (d.editCount == r.editCount + 1 && d.lastEditId is string
+            && existsAfter(drivingLogEditPath(facilityId, logId, d.lastEditId)))
+          : (r.returnedAt == null && r.voided == false));
+    }
+
+    // 直しの記録: どの項目を・前の値から後の値へ。運転日誌と同じ書き込みで作る（運転日誌の
+    // 最後の直しの記録がこれになっていること）
+    function validDrivingLogEdit(facilityId, logId, editId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['logId', 'changes', 'reason',
+             'createdAt', 'updatedAt', 'updatedByStaffId', 'updatedByStaffName'])
+        && d.logId == logId
+        && d.createdAt == request.time
+        && d.changes is list && d.changes.size() > 0 && d.changes.size() <= 40
+        && d.reason is string && d.reason.size() <= 200
+        && getAfter(/databases/$(database)/documents/facilities/$(facilityId)/drivingLogs/$(logId))
+             .data.lastEditId == editId;
+    }
+
+    // 車ごとの前回のメーターの数字（文書 ID は車の番号）
+    function validVehicleOdometer(vehicleId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['vehicleIndex', 'vehicleName', 'odometer', 'at', 'logId',
+             'createdAt', 'updatedAt', 'updatedByStaffId', 'updatedByStaffName'])
+        && d.vehicleIndex is int && string(d.vehicleIndex) == vehicleId
+        && d.vehicleName is string && d.vehicleName.size() <= 40
+        && d.odometer is int && d.odometer >= 0 && d.odometer <= 9999999
+        && (d.at == null || d.at is timestamp)
+        && (d.logId == null || d.logId is string);
     }
 
     // 職員の文書のうち管理者だけが変えられる項目（lib/models/staff.dart と一致させる）
@@ -507,6 +587,33 @@ service cloud.firestore {
           && validConfirmation(dateKey)
           && !request.resource.data.diff(resource.data).affectedKeys()
                .hasAny(['createdAt', 'date']);
+        allow delete: if false;
+      }
+
+      // ── 運転日誌（2026-12-13）: 所属する全員が読める・書ける（担当者の記録が要る）。
+      // 削除は誰もできない（間違えて作った行は取り消しの印）。
+      match /drivingLogs/{logId} {
+        allow read: if isMemberOf(facilityId);
+        allow create: if isMemberOf(facilityId) && hasAudit() && validDrivingLog(logId)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.editCount == 0
+          && request.resource.data.voided == false;
+        allow update: if isMemberOf(facilityId) && hasAudit() && validDrivingLog(logId)
+          && drivingLogUpdateOk(facilityId, logId);
+        allow delete: if false;
+      }
+      // 運転日誌の直しの記録: 作るだけ。書き換え・削除は誰もできない
+      match /drivingLogs/{logId}/edits/{editId} {
+        allow read: if isMemberOf(facilityId);
+        allow create: if isMemberOf(facilityId) && hasAudit()
+          && validDrivingLogEdit(facilityId, logId, editId);
+        allow update, delete: if false;
+      }
+      // 車ごとの前回のメーターの数字（帰社・直しと同じ書き込みで更新）。削除はできない
+      match /vehicleOdometers/{vehicleId} {
+        allow read: if isMemberOf(facilityId);
+        allow create, update: if isMemberOf(facilityId) && hasAudit()
+          && validVehicleOdometer(vehicleId);
         allow delete: if false;
       }
 
