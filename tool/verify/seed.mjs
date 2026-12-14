@@ -367,12 +367,14 @@ if (dataMode === 'empty') {
   console.log(`[seed] 出勤簿: 押した記録 新規 ${punchCreated} 件・直し ${clock.edits.length} 件・今日の状態 ${clock.presence.length} 人`);
 
   // ── 事業所の暦とシフト（2026-12-14 段B0・B1）: 今月と次の月。無いときだけ作る
+  // ルールは「中身＋だれがいつ直したか」だけを許す（createdAt を付けると、あとで直せない）
+  const { createdAt: _c, ...stampOnly } = audit;
   let shiftCreated = 0;
   for (const mo of buildDemoShift(now)) {
     await createIfMissing(`facilities/${FACILITY_ID}/calendarMonths/${mo.id}`,
-      { ...toFsFields(mo.calendar), ...audit }, `事業所の暦 ${mo.id} の投入`);
+      { ...toFsFields(mo.calendar), ...stampOnly }, `事業所の暦 ${mo.id} の投入`);
     if (await createIfMissing(`facilities/${FACILITY_ID}/shiftMonths/${mo.id}`,
-      { ...toFsFields(mo.shift), ...audit }, `シフト ${mo.id} の投入`)) shiftCreated++;
+      { ...toFsFields(mo.shift), ...stampOnly }, `シフト ${mo.id} の投入`)) shiftCreated++;
   }
   console.log(`[seed] 事業所の暦とシフト: 新規 ${shiftCreated} か月`);
 

@@ -554,17 +554,30 @@ class _ShiftScreenState extends State<ShiftScreen> {
       ]),
     ];
 
-    final table = Container(
+    // 左の見出し（名前）の列は止めたまま、日の列だけを横に動かす（スマホで横に動かしても誰の行か分かる）
+    final lines = rows.cast<Row>();
+    final scroller = Container(
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border.all(color: AppColors.divider),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows),
-    );
-    final scroller = SingleChildScrollView(
-      key: const Key('shiftGrid'),
-      scrollDirection: Axis.horizontal,
-      child: table,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Column(children: [for (final l in lines) l.children.first]),
+          Flexible(
+            child: SingleChildScrollView(
+              key: const Key('shiftGrid'),
+              scrollDirection: Axis.horizontal,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [for (final l in lines) Row(children: l.children.sublist(1))],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
     if (!interactive) return scroller;
     return Focus(

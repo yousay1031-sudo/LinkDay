@@ -274,8 +274,15 @@ void main() {
     await setUpData(t, personal: admin.id);
     await open(t, ShiftScreen(initialMonth: jan), size: const Size(390, 844));
     expect(find.textContaining('表は見るだけです'), findsOneWidget);
+    // 横に動かしても、名前の列は止まったまま（誰の行か分かる）
+    final nameX = t.getTopLeft(find.text('職員 春子').first).dx;
+    final day1X = t.getTopLeft(find.byKey(const Key('shiftCell_s-h_1'))).dx;
+    await t.drag(find.byKey(const Key('shiftGrid')), const Offset(-300, 0));
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(find.text('職員 春子').first).dx, nameX);
+    expect(t.getTopLeft(find.byKey(const Key('shiftCell_s-h_1'))).dx, lessThan(day1X - 200));
     // 表のマスを押しても開かない
-    await t.tap(find.byKey(const Key('shiftCell_s-a_1')));
+    await t.tap(find.byKey(const Key('shiftCell_s-a_10')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('shiftCellSave')), findsNothing);
     // 日ごと: 1/1（祝日・開所）→ 次の日 → 春子を押して「休」
@@ -403,6 +410,13 @@ void main() {
     expect(d.staff[1].cells[4], '〜15:00');
     expect(d.counts[3], 2);
     expect(d.counts[2], 3);
+
+    // 印刷のマスは数字の途中で折り返さない（種類と時刻の間・「〜」のあとで改行）
+    expect(ShiftPrintData.cellLines('休'), '休');
+    expect(ShiftPrintData.cellLines('〜15:00'), '〜15:00');
+    expect(ShiftPrintData.cellLines('9:00〜15:00'), '9:00〜\n15:00');
+    expect(ShiftPrintData.cellLines('有休 〜15:00'), '有休\n〜15:00');
+    expect(ShiftPrintData.cellLines('出勤 9:00〜15:00'), '出勤\n9:00〜15:00');
 
     final path = Platform.environment['LINKDAY_PDF_FONT'];
     final font = path != null && File(path).existsSync()

@@ -35,6 +35,22 @@ class ShiftPrintData {
       d.holidayName != null ? '祝' : weekdayLabels[d.date.weekday - 1];
 
   /// 開所日の欄（開所は ○）
+  /// 印刷のマスの行の分け方（種類と時刻の間・「〜」のあとで改行し、数字の途中で折り返さない）
+  static String cellLines(String t) {
+    final parts = t.split(' ');
+    final out = <String>[];
+    for (final p in parts) {
+      final i = p.indexOf('〜');
+      if (p.length > 6 && i > 0 && i < p.length - 1) {
+        out..add(p.substring(0, i + 1))..add(p.substring(i + 1));
+      } else {
+        out.add(p);
+      }
+    }
+    // 3 行になるとき（種類＋から〜まで）は、2 行目に時刻をまとめる
+    return out.length <= 2 ? out.join('\n') : '${out.first}\n${out.skip(1).join()}';
+  }
+
   static String openCell(CalendarDay d) => d.open ? '○' : '';
 }
 
@@ -83,7 +99,12 @@ class ShiftPdfService {
     pw.Widget row(String head, List<String> cells, {bool b = false, double size = small}) => pw.Row(
           children: [
             box(head, w: nameW, b: true, align: pw.Alignment.centerLeft, size: size),
-            for (var i = 0; i < n; i++) box(cells[i], w: dayW, color: tint(d.days[i]), b: b, size: size),
+            for (var i = 0; i < n; i++)
+              () {
+                final t = ShiftPrintData.cellLines(cells[i]);
+                final long = t.split('\n').any((l) => l.length >= 6);
+                return box(t, w: dayW, color: tint(d.days[i]), b: b, size: long ? size - 1.5 : size);
+              }(),
           ],
         );
 
