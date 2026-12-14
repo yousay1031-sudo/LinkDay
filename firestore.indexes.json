@@ -23,6 +23,22 @@
         {"fieldPath": "staffId", "order": "ASCENDING"},
         {"fieldPath": "at", "order": "DESCENDING"}
       ]
+    },
+    {
+      "collectionGroup": "timePunches",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "staffId", "order": "ASCENDING"},
+        {"fieldPath": "workDate", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "timePunchEdits",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "staffId", "order": "ASCENDING"},
+        {"fieldPath": "workDate", "order": "ASCENDING"}
+      ]
     }
   ],
   "fieldOverrides": [

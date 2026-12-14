@@ -338,7 +338,7 @@ describe('既存ルールの回帰（変えていないこと）', () => {
 
 describe('条件A: 誰でもアカウントを作れても、有効な所属が無ければ何も読めず何も書けない', () => {
   const FACILITY_COLS = [...BUSINESS, 'staffAccounts', 'loginHistory', 'dailyJournals', 'supportPlans', 'dayConfirmations',
-    'drivingLogs', 'vehicleOdometers'];
+    'drivingLogs', 'vehicleOdometers', 'timePunches', 'timePunchEdits', 'staffPresence'];
   const existingId = (c) =>
     c === 'staffAccounts' ? 'haru' : c === 'loginHistory' ? 'h1' : c === 'dailyJournals' ? JOURNAL_PAST
       : c === 'supportPlans' ? 'agreed1' : 'd1';
@@ -1599,6 +1599,247 @@ describe('運転日誌（2026-12-13）', () => {
       await assertFails(setDoc(doc(db, L(MANUAL)), created({ source: 'manual' })));
       await assertFails(setDoc(doc(db, O(0)), odo()));
       await assertFails(getDoc(doc(db, O(0))));
+    }
+  });
+});
+
+describe('出勤簿（2026-12-14）', () => {
+  const P = (id) => `facilities/${FAC}/timePunches/${id}`;
+  const PE = (id) => `facilities/${FAC}/timePunchEdits/${id}`;
+  const PR = (id) => `facilities/${FAC}/staffPresence/${id}`;
+  const PUNCHES = `facilities/${FAC}/timePunches`;
+  const EDITS = `facilities/${FAC}/timePunchEdits`;
+  const today = jstDay(0);
+  const monthFrom = today.slice(0, 8) + '01';
+  const monthTo = today.slice(0, 8) + '31';
+  // 保存先の時刻のふりをする値は 1 分前にする（今の時刻だと、エミュレータでは同じミリ秒になることがある）
+  /** 押した記録（[who] は記録した人。共用の端末は押した職員） */
+  const punch = (staffId, extra = {}, who = staffId) => ({
+    staffId, staffName: staffId, workDate: today, kind: 'in', deviceAt: Timestamp.now(),
+    serverAt: serverTimestamp(), source: 'shared', breakMinutes: null, voidsPunchId: null,
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(), updatedByStaffId: who, updatedByStaffName: who,
+    ...extra,
+  });
+  const mine = (staffId, extra = {}) => punch(staffId, { source: 'personal', ...extra });
+  const presence = (staffId, refId, extra = {}, who = staffId) => ({
+    staffId, staffName: staffId, state: 'working', workDate: today, inAt: Timestamp.now(),
+    breakStartAt: null, outAt: null, sessionKey: refId, lastRefKind: 'punch', lastRefId: refId,
+    updatedAt: serverTimestamp(), updatedByStaffId: who, updatedByStaffName: who, ...extra,
+  });
+  const edit = (staffId, extra = {}, who = staffId, byRole = 'self') => ({
+    staffId, staffName: staffId, workDate: today, action: 'setLeave', punchKind: null, at: null,
+    targetId: null, targetKind: null, breakMinutes: null, leaveKind: 'off', before: '', after: '休み',
+    reason: '架空の理由', byRole, createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+    updatedByStaffId: who, updatedByStaffName: who, ...extra,
+  });
+  /** 前からある押した記録（ルール無視）。[ago] 分前に受け取った */
+  const seedPunch = (id, staffId, extra = {}, ago = 0) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), P(id)), {
+      staffId, staffName: staffId, workDate: today, kind: 'in',
+      deviceAt: Timestamp.fromMillis(Date.now() - ago * 60000),
+      serverAt: Timestamp.fromMillis(Date.now() - ago * 60000), source: 'shared',
+      breakMinutes: null, voidsPunchId: null, ...extra,
+    });
+  });
+  const seedEdit = (id, staffId) => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), PE(id)), { staffId, workDate: today, action: 'addPunch' });
+  });
+  /** 押した記録と今日の状態を一緒に書く */
+  const punchWithPresence = (db, id, data, pres) => {
+    const b = writeBatch(db);
+    b.set(doc(db, P(id)), data);
+    b.set(doc(db, PR(data.staffId)), pres);
+    return b.commit();
+  };
+
+  test('共用の端末: 誰の分でも押せる（今日の状態も一緒に）。今日の状態は読めるが、押した記録・直しの記録は読めない', async () => {
+    await seedPunch('old-haru', 'haru');
+    await seedEdit('e-haru', 'haru');
+    const db = memberA();
+    await assertSucceeds(punchWithPresence(db, 'p1', punch('haru'), presence('haru', 'p1')));
+    await assertSucceeds(punchWithPresence(db, 'p2', punch('boss'), presence('boss', 'p2')));
+    await assertSucceeds(getDoc(doc(db, PR('haru'))));
+    await assertSucceeds(getDocs(collection(db, `facilities/${FAC}/staffPresence`)));
+    // ほかの職員（押した本人を含む）の押した記録・直しの記録は読めない
+    await assertFails(getDoc(doc(db, P('old-haru'))));
+    await assertFails(getDocs(collection(db, PUNCHES)));
+    await assertFails(getDocs(query(collection(db, PUNCHES), where('staffId', '==', 'haru'))));
+    await assertFails(getDocs(query(collection(db, PUNCHES),
+      where('workDate', '>=', monthFrom), where('workDate', '<=', monthTo))));
+    await assertFails(getDoc(doc(db, PE('e-haru'))));
+    await assertFails(getDocs(collection(db, EDITS)));
+    // 直しは個人アカウントだけ
+    await assertFails(setDoc(doc(db, PE('e1')), edit('haru', {}, 'haru')));
+    // 押した端末の種類はごまかせない
+    await assertFails(setDoc(doc(db, P('p3')), punch('haru', { source: 'personal' })));
+  });
+
+  test('個人アカウント: 自分の分だけ押せる。他人の分は押せない', async () => {
+    const db = personal('haru');
+    await assertSucceeds(punchWithPresence(db, 'p1', mine('haru'), presence('haru', 'p1')));
+    // 他人の分（記録した人を本人にしても、他人の名前にしても）
+    await assertFails(setDoc(doc(db, P('p2')), mine('boss', {}, 'haru')));
+    await assertFails(setDoc(doc(db, P('p2')), mine('boss', { updatedByStaffId: 'boss' })));
+    await assertFails(setDoc(doc(db, P('p2')), punch('haru', { source: 'shared' })));
+    // 管理者でも、押せるのは自分の分だけ
+    await assertFails(setDoc(doc(personal('boss'), P('p3')), mine('haru', { updatedByStaffId: 'boss' })));
+    await assertSucceeds(setDoc(doc(personal('boss'), P('p3')), mine('boss')));
+  });
+
+  test('個人アカウント: 自分の押した記録・直しの記録だけ読める。他人の分は読めない', async () => {
+    await seedPunch('h1', 'haru');
+    await seedPunch('b1', 'boss');
+    await seedEdit('eh', 'haru');
+    await seedEdit('eb', 'boss');
+    const db = personal('haru');
+    await assertSucceeds(getDoc(doc(db, P('h1'))));
+    await assertSucceeds(getDocs(query(collection(db, PUNCHES), where('staffId', '==', 'haru'),
+      where('workDate', '>=', monthFrom), where('workDate', '<=', monthTo))));
+    await assertSucceeds(getDocs(query(collection(db, EDITS), where('staffId', '==', 'haru'),
+      where('workDate', '>=', monthFrom), where('workDate', '<=', monthTo))));
+    await assertSucceeds(getDoc(doc(db, PE('eh'))));
+    await assertFails(getDoc(doc(db, P('b1'))));
+    await assertFails(getDoc(doc(db, PE('eb'))));
+    await assertFails(getDocs(collection(db, PUNCHES)));
+    await assertFails(getDocs(query(collection(db, PUNCHES), where('staffId', '==', 'boss'))));
+    await assertFails(getDocs(query(collection(db, PUNCHES),
+      where('workDate', '>=', monthFrom), where('workDate', '<=', monthTo))));
+    await assertFails(getDocs(collection(db, EDITS)));
+  });
+
+  test('管理者: 全員分を読める', async () => {
+    await seedPunch('h1', 'haru');
+    await seedEdit('eh', 'haru');
+    const db = personal('boss');
+    await assertSucceeds(getDoc(doc(db, P('h1'))));
+    await assertSucceeds(getDocs(query(collection(db, PUNCHES),
+      where('workDate', '>=', monthFrom), where('workDate', '<=', monthTo))));
+    await assertSucceeds(getDocs(query(collection(db, PUNCHES), where('staffId', '==', 'haru'),
+      where('workDate', '>=', monthFrom), where('workDate', '<=', monthTo))));
+    await assertSucceeds(getDocs(query(collection(db, EDITS),
+      where('workDate', '>=', monthFrom), where('workDate', '<=', monthTo))));
+    await assertSucceeds(getDoc(doc(db, PE('eh'))));
+  });
+
+  test('直し: 本人は自分の分だけ、管理者は全員分。他人の分は直せない', async () => {
+    await seedPunch('h1', 'haru');
+    await seedPunch('b1', 'boss');
+    const haru = personal('haru');
+    const boss = personal('boss');
+    await assertSucceeds(setDoc(doc(haru, PE('e1')), edit('haru')));
+    await assertSucceeds(setDoc(doc(haru, PE('e2')), edit('haru', {
+      action: 'voidPunch', leaveKind: null, targetId: 'h1', targetKind: 'punch' })));
+    // 本人が他人の分・管理者のふり
+    await assertFails(setDoc(doc(haru, PE('e3')), edit('boss', {}, 'haru')));
+    await assertFails(setDoc(doc(haru, PE('e3')), edit('boss', {}, 'haru', 'admin')));
+    await assertFails(setDoc(doc(haru, PE('e3')), edit('haru', {}, 'haru', 'admin')));
+    // 本人が自分の直しで他人の記録を無効にする
+    await assertFails(setDoc(doc(haru, PE('e3')), edit('haru', {
+      action: 'voidPunch', leaveKind: null, targetId: 'b1', targetKind: 'punch' })));
+    // 管理者は他人の分を直せる（印は admin）。本人の印は付けられない
+    await assertSucceeds(setDoc(doc(boss, PE('e4')), edit('haru', {
+      action: 'addPunch', leaveKind: null, punchKind: 'out', at: Timestamp.now() }, 'boss', 'admin')));
+    await assertFails(setDoc(doc(boss, PE('e5')), edit('haru', {}, 'boss', 'self')));
+  });
+
+  test('押した記録・直しの記録は、誰も書き換え・削除できない', async () => {
+    await seedPunch('h1', 'haru');
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), PE('e1')), edit('haru', { createdAt: Timestamp.now(), updatedAt: Timestamp.now() }));
+    });
+    for (const db of [memberA(), personal('haru'), personal('boss')]) {
+      await assertFails(updateDoc(doc(db, P('h1')), { kind: 'out' }));
+      await assertFails(setDoc(doc(db, P('h1')), punch('haru')));
+      await assertFails(deleteDoc(doc(db, P('h1'))));
+      await assertFails(updateDoc(doc(db, PE('e1')), { reason: '書き換え' }));
+      await assertFails(deleteDoc(doc(db, PE('e1'))));
+    }
+  });
+
+  test('押した記録の形: 受け取った時刻・勤務の日・種類・休憩の分・在籍中の職員', async () => {
+    const db = memberA();
+    await assertSucceeds(setDoc(doc(db, P('ok')), punch('haru', { kind: 'out', breakMinutes: 60 })));
+    await assertFails(setDoc(doc(db, P('x1')), punch('haru', { serverAt: Timestamp.fromMillis(Date.now() - 60000) })));
+    await assertFails(setDoc(doc(db, P('x2')), punch('haru', { createdAt: Timestamp.fromMillis(Date.now() - 60000) })));
+    await assertFails(setDoc(doc(db, P('x3')), punch('haru', { kind: 'lunch' })));
+    await assertFails(setDoc(doc(db, P('x4')), punch('haru', { breakMinutes: 30 })));          // 出勤に休憩
+    await assertFails(setDoc(doc(db, P('x5')), punch('haru', { kind: 'out', breakMinutes: 601 })));
+    await assertFails(setDoc(doc(db, P('x6')), punch('haru', { workDate: jstDay(2) })));        // 未来の日
+    await assertFails(setDoc(doc(db, P('x7')), punch('haru', { workDate: jstDay(-10) })));      // 古すぎる日
+    await assertSucceeds(setDoc(doc(db, P('x8')), punch('haru', { workDate: jstDay(-7) })));    // 電波が無くて遅れて届いた
+    await assertFails(setDoc(doc(db, P('x9')), punch('haru', { workDate: '2026/12/14' })));
+    await assertFails(setDoc(doc(db, P('xa')), punch('aki')));                                   // 在籍終了の職員
+    await assertFails(setDoc(doc(db, P('xb')), punch('nobody')));                                // いない職員
+    await assertFails(setDoc(doc(db, P('xc')), punch('haru', { extra: 1 })));
+    await assertFails(setDoc(doc(db, P('xd')), punch('haru', { deviceAt: '9:00' })));
+    await assertFails(setDoc(doc(db, P('xe')), punch('haru', { voidsPunchId: 'ok' })));          // 取り消しでないのに
+    const { updatedAt, ...noAudit } = punch('haru');
+    await assertFails(setDoc(doc(db, P('xf')), noAudit));
+  });
+
+  test('取り消し: 同じ職員の、受け取ってから 10 分の間の記録だけ', async () => {
+    await seedPunch('fresh', 'haru');
+    await seedPunch('old', 'haru', {}, 30);
+    await seedPunch('boss1', 'boss');
+    await seedPunch('void1', 'haru', { kind: 'void', voidsPunchId: 'fresh' });
+    const db = memberA();
+    const v = (target, staffId = 'haru') => punch(staffId, { kind: 'void', voidsPunchId: target });
+    await assertSucceeds(setDoc(doc(db, P('c1')), v('fresh')));
+    await assertFails(setDoc(doc(db, P('c2')), v('old')));
+    await assertFails(setDoc(doc(db, P('c3')), v('boss1')));
+    await assertFails(setDoc(doc(db, P('c4')), v('void1')));
+    await assertFails(setDoc(doc(db, P('c5')), v('missing')));
+    await assertFails(setDoc(doc(db, P('c6')), punch('haru', { kind: 'void', voidsPunchId: null })));
+  });
+
+  test('直しの形: 理由が要る・種類ごとの項目・未来の日は不可', async () => {
+    await seedPunch('h1', 'haru');
+    const db = personal('haru');
+    await assertFails(setDoc(doc(db, PE('x1')), edit('haru', { reason: '' })));
+    await assertFails(setDoc(doc(db, PE('x2')), edit('haru', { reason: 'x'.repeat(201) })));
+    await assertFails(setDoc(doc(db, PE('x3')), edit('haru', { leaveKind: 'sick' })));
+    await assertFails(setDoc(doc(db, PE('x4')), edit('haru', { action: 'addPunch', leaveKind: null, punchKind: 'in' })));
+    await assertFails(setDoc(doc(db, PE('x5')), edit('haru', { action: 'addPunch', leaveKind: null, punchKind: 'void', at: Timestamp.now() })));
+    await assertFails(setDoc(doc(db, PE('x6')), edit('haru', { action: 'setBreak', leaveKind: null, targetId: 'h1', targetKind: 'punch', breakMinutes: 601 })));
+    await assertSucceeds(setDoc(doc(db, PE('x7')), edit('haru', { action: 'setBreak', leaveKind: null, targetId: 'h1', targetKind: 'punch', breakMinutes: 45 })));
+    await assertFails(setDoc(doc(db, PE('x8')), edit('haru', { workDate: jstDay(3) })));
+    await assertSucceeds(setDoc(doc(db, PE('x9')), edit('haru', { workDate: '2026-10-01' })));   // 過去の月は直せる
+    await assertFails(setDoc(doc(db, PE('xa')), edit('haru', { createdAt: Timestamp.fromMillis(Date.now() - 60000) })));
+    await assertFails(setDoc(doc(db, PE('xb')), edit('haru', { extra: 1 })));
+  });
+
+  test('今日の状態: 同じ書き込みで作った、その職員の記録が要る。削除はできない', async () => {
+    await seedPunch('old', 'haru', {}, 1);
+    const db = memberA();
+    // 記録なし・前からある記録・ほかの職員の記録
+    await assertFails(setDoc(doc(db, PR('haru')), presence('haru', 'none')));
+    await assertFails(setDoc(doc(db, PR('haru')), presence('haru', 'old')));
+    await assertFails(punchWithPresence(db, 'p1', punch('boss'), { ...presence('haru', 'p1') }));
+    // 形の違うもの
+    const b = writeBatch(db);
+    b.set(doc(db, P('p2')), punch('haru'));
+    b.set(doc(db, PR('haru')), presence('haru', 'p2', { state: 'sleeping' }));
+    await assertFails(b.commit());
+    // 管理者の直しと一緒なら、管理者がほかの職員の状態を直せる。本人でない職員は不可
+    const boss = personal('boss');
+    const b2 = writeBatch(boss);
+    b2.set(doc(boss, PE('e1')), edit('haru', { action: 'addPunch', leaveKind: null, punchKind: 'out', at: Timestamp.now() }, 'boss', 'admin'));
+    b2.set(doc(boss, PR('haru')), presence('haru', 'e1', { state: 'done', lastRefKind: 'edit' }, 'boss'));
+    await assertSucceeds(b2.commit());
+    await assertSucceeds(punchWithPresence(db, 'p3', punch('haru'), presence('haru', 'p3')));
+    await assertFails(deleteDoc(doc(db, PR('haru'))));
+    await assertFails(deleteDoc(doc(boss, PR('haru'))));
+  });
+
+  test('所属の無い・無効・他事業所のアカウントは読めない・書けない', async () => {
+    await seedPunch('h1', 'haru');
+    for (const db of [unauth(), noMembership(), memberB(), unregisteredGoogle(), selfMadePassword(), personal('natsu'), personal('aki')]) {
+      await assertFails(getDoc(doc(db, P('h1'))));
+      await assertFails(getDocs(collection(db, PUNCHES)));
+      await assertFails(getDocs(collection(db, `facilities/${FAC}/staffPresence`)));
+      await assertFails(setDoc(doc(db, P('n1')), punch('haru')));
+      await assertFails(setDoc(doc(db, P('n2')), mine('natsu')));
+      await assertFails(setDoc(doc(db, PE('n3')), edit('natsu')));
     }
   });
 });
