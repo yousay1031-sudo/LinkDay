@@ -8,6 +8,7 @@ import '../data/fs_values.dart';
 import '../models/app_settings.dart';
 import '../services/app_version.dart';
 import 'school_times_screen.dart';
+import 'holiday_settings_screen.dart';
 import 'line_automation_screen.dart';
 import 'pickup_confirm_screen.dart';
 import 'weekly_approval_screen.dart';
@@ -86,6 +87,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     '送迎': 'dropoff',
     'お迎えの便': 'trips',
     '運転日誌': 'drivingLog',
+    '出勤簿': 'timeClock',
     '学校の下校時刻': 'schoolTimes',
     '業務日誌の内容の選択肢': 'journal',
     'LINE応募の受付時間': 'slotTtl',
@@ -717,6 +719,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         return s.drivingLogEnabled
             ? '運転日誌：使う（確かめる差 ${s.odometerJumpKm}km）'
             : '運転日誌：使わない';
+      case 'timeClock':
+        return s.timeClockEnabled
+            ? '出勤簿：使う（いつもの休憩 ${s.defaultBreakMinutes}分・'
+                '${s.pressBreaks ? '休憩は押して記録' : '休憩は退勤のときに分で入れる'}）'
+            : '出勤簿：使わない';
       case 'schoolTimes':
         return '学校 ${SchoolService.instance.allSchoolNames().length}校';
       case 'journal':
@@ -788,6 +795,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _buildPickupTripsSection(),
                   const SizedBox(height: 16),
                   _buildDrivingLogSection(),
+                  const SizedBox(height: 16),
+                  _buildTimeClockSection(),
                   const SizedBox(height: 16),
                   _buildSchoolTimesSection(),
                   const SizedBox(height: 16),
@@ -1400,6 +1409,111 @@ class _SettingsScreenState extends State<SettingsScreen> {
               const Text(
                 '「使わない」にしても、記録した日誌は消しません。'
                 '車は「何台目の車か」で見分けるので、使っている間は車両管理で車の並べ替えをしないでください。',
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  // ── セクション: 出勤簿（2026-12-14）──────────────────────────
+
+  /// 使うか・休憩の入れ方・いつもの休憩の分・ずれの目安・退勤なしとみなす時間・祝日。押した時点で保存する
+  Widget _buildTimeClockSection() {
+    return _SectionCard(
+      fold: _fold,
+      title: '出勤簿',
+      icon: Icons.punch_clock_outlined,
+      child: ListenableBuilder(
+        listenable: SettingsService.instance,
+        builder: (context, _) {
+          final s = SettingsService.instance.getSettings();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                key: const Key('settingsTimeClockEnabled'),
+                contentPadding: EdgeInsets.zero,
+                visualDensity: VisualDensity.standard,
+                title: const Text('出勤簿を使う'),
+                subtitle: Text(s.timeClockEnabled
+                    ? 'ホームに「出勤簿」を出します。職員が出勤・退勤を押して記録します'
+                    : '使わない（ホームに出勤簿を出しません）'),
+                value: s.timeClockEnabled,
+                onChanged: (v) async {
+                  final ok = await _saveWithStaff(
+                      () => SettingsService.instance.updateTimeClock(enabled: v));
+                  if (!ok || !mounted) return;
+                  _showSnack(v ? '出勤簿を「使う」にしました' : '出勤簿を「使わない」にしました',
+                      AppColors.success);
+                },
+              ),
+              const SizedBox(height: 4),
+              const Text('休憩の入れ方', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              SegmentedButton<String>(
+                key: const Key('settingsBreakMode'),
+                segments: const [
+                  ButtonSegment(
+                      value: AppSettings.breakModeMinutes, label: Text('退勤のときに分で入れる')),
+                  ButtonSegment(value: AppSettings.breakModePress, label: Text('押して記録する')),
+                ],
+                selected: {s.breakInputMode},
+                onSelectionChanged: (v) => _saveWithStaff(() =>
+                    SettingsService.instance.updateTimeClock(breakInputMode: v.first)),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                s.pressBreaks
+                    ? '出勤中の画面に「休憩に入る」「休憩から戻る」を出します'
+                    : '退勤を押すときに、休憩の分を入れる欄を出します（いつもの分が最初から入っています）',
+                style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+              _tripNumberRow(
+                id: 'defaultBreak',
+                title: 'いつもの休憩',
+                help: '退勤のときに最初から入っている休憩の分です。違う日だけ直します',
+                value: s.defaultBreakMinutes,
+                unit: '分',
+                range: AppSettings.defaultBreakRange,
+                save: (v) => SettingsService.instance.updateTimeClock(defaultBreakMinutes: v),
+              ),
+              _tripNumberRow(
+                id: 'clockSkew',
+                title: '時刻のずれの目安',
+                help: '押した時刻と、記録が届いた時刻がこれ以上ずれたら、月の出勤簿に印を出します'
+                    '（電波が無くてあとで届いた・端末の時計がずれている）',
+                value: s.clockSkewMinutes,
+                unit: '分',
+                range: AppSettings.clockSkewRange,
+                save: (v) => SettingsService.instance.updateTimeClock(clockSkewMinutes: v),
+              ),
+              _tripNumberRow(
+                id: 'noOutHours',
+                title: '退勤なしとみなす時間',
+                help: '出勤からこの時間たっても退勤が押されていなければ「退勤なし」にします',
+                value: s.noOutHours,
+                unit: '時間',
+                range: AppSettings.noOutHoursRange,
+                save: (v) => SettingsService.instance.updateTimeClock(noOutHours: v),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  key: const Key('settingsHolidays'),
+                  icon: const Icon(Icons.event_busy_outlined),
+                  label: Text('祝日（足した ${s.holidaysAdded.length}日・外した ${s.holidaysRemoved.length}日）'),
+                  onPressed: () => Navigator.push(context,
+                      MaterialPageRoute(builder: (_) => const HolidaySettingsScreen())),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '「使わない」にしても、記録した出勤簿は消しません。'
+                '残業・休憩の長さ・有休の日数の決まりの判定はしません（記録と集計だけです）。',
                 style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
               ),
             ],

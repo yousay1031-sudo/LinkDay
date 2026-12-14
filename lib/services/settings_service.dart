@@ -9,6 +9,7 @@ import '../data/data_errors.dart';
 import '../data/facility_context.dart';
 import '../data/fs_values.dart';
 import '../data/staff_session.dart';
+import '../data/jp_holidays.dart';
 import '../models/app_settings.dart';
 import 'maps_js_service.dart';
 import 'maps_loader.dart';
@@ -348,6 +349,52 @@ class SettingsService extends ChangeNotifier {
       if (odometerJumpKm != null) 'odometerJumpKm': odometerJumpKm,
     });
     await _save(updated, '運転日誌');
+  }
+
+  /// 出勤簿（2026-12-14）: 使うか・いつもの休憩の分・休憩の入れ方・ずれの目安・退勤なしとみなす時間。
+  /// 担当者が必要。省略した項目は今のまま
+  Future<void> updateTimeClock({
+    bool? enabled,
+    int? defaultBreakMinutes,
+    String? breakInputMode,
+    int? clockSkewMinutes,
+    int? noOutHours,
+  }) async {
+    final updated = getSettings().copyWithData({
+      if (enabled != null) 'timeClockEnabled': enabled,
+      if (defaultBreakMinutes != null) 'defaultBreakMinutes': defaultBreakMinutes,
+      if (breakInputMode != null) 'breakInputMode': breakInputMode,
+      if (clockSkewMinutes != null) 'clockSkewMinutes': clockSkewMinutes,
+      if (noOutHours != null) 'noOutHours': noOutHours,
+    });
+    await _save(updated, '出勤簿');
+  }
+
+  /// 祝日の足し外し（事業所ごと）。アプリの一覧にある日を外す・無い日を足す。
+  /// [name] が null なら、その日を祝日から外す（足した日なら足したのを消す）
+  Future<void> setHoliday(String dateKey, String? name) async {
+    final cur = getSettings();
+    final added = Map<String, String>.from(cur.holidaysAdded);
+    final removed = {...cur.holidaysRemoved};
+    final n = name?.trim() ?? '';
+    if (n.isEmpty) {
+      added.remove(dateKey);
+      if (jpHolidays.containsKey(dateKey)) removed.add(dateKey);
+    } else {
+      removed.remove(dateKey);
+      if (jpHolidays[dateKey] == n) {
+        added.remove(dateKey);
+      } else {
+        added[dateKey] = n.length > 30 ? n.substring(0, 30) : n;
+      }
+    }
+    final updated = cur.copyWithData({
+      'holidaysAdded': [
+        for (final k in (added.keys.toList()..sort())) {'date': k, 'name': added[k]}
+      ],
+      'holidaysRemoved': removed.toList()..sort(),
+    });
+    await _save(updated, '祝日');
   }
 
   /// "HH:mm" 形式として妥当か

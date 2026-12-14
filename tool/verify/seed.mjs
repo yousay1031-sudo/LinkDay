@@ -19,6 +19,7 @@ import { buildDemoTransport } from './dummy_transport.mjs';
 import { buildDemoSettings } from './dummy_settings.mjs';
 import { buildDemoJournals } from './dummy_journals.mjs';
 import { buildDemoDrivingLogs } from './dummy_driving_logs.mjs';
+import { buildDemoTimeClock } from './dummy_time_clock.mjs';
 import { buildDemoPlans } from './dummy_plans.mjs';
 import { buildDemoSchools, buildDemoDayChoices } from './dummy_schools.mjs';
 
@@ -345,6 +346,24 @@ if (dataMode === 'empty') {
     );
   }
   console.log(`[seed] 運転日誌: 新規 ${driveCreated} 件 / 既存 ${drive.logs.length - driveCreated} 件`);
+
+  // ── 出勤簿（2026-12-14）: 今日（出勤中・退勤済み）と今月の前の日（退勤なし・直した行・
+  // 時計のずれ・あとで送った・1 日に 2 回）。押した記録・直しの記録は作るだけの記録なので、記録欄も込み
+  const clock = buildDemoTimeClock(now);
+  let punchCreated = 0;
+  for (const p of clock.punches) {
+    if (await createIfMissing(`facilities/${FACILITY_ID}/timePunches/${p.id}`, toFsFields(p.data),
+      `出勤簿の記録 ${p.id} の投入`)) punchCreated++;
+  }
+  for (const e of clock.edits) {
+    await createIfMissing(`facilities/${FACILITY_ID}/timePunchEdits/${e.id}`, toFsFields(e.data),
+      `出勤簿の直し ${e.id} の投入`);
+  }
+  for (const pr of clock.presence) {
+    await createIfMissing(`facilities/${FACILITY_ID}/staffPresence/${pr.id}`, toFsFields(pr.data),
+      `今日の出勤の状態 ${pr.id} の投入`);
+  }
+  console.log(`[seed] 出勤簿: 押した記録 新規 ${punchCreated} 件・直し ${clock.edits.length} 件・今日の状態 ${clock.presence.length} 人`);
 
   // ── 個別支援計画（ステップ3）: 作成年月日をずらした計画。無いときだけ作る
   const plans = buildDemoPlans(now);

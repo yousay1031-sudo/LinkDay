@@ -36,5 +36,13 @@ export function buildDemoSettings() {
     // 運転日誌（2026-12-13）。検証では「使う」（ホームと送迎計画のルートに入口が出る）
     drivingLogEnabled: true,
     odometerJumpKm: 100,
+    // 出勤簿（2026-12-14）。検証では「使う」（ホームに入口・個人のスマホのボタンが出る）
+    timeClockEnabled: true,
+    defaultBreakMinutes: 60,
+    breakInputMode: 'minutes',
+    clockSkewMinutes: 10,
+    noOutHours: 16,
+    holidaysAdded: [],
+    holidaysRemoved: [],
   };
 }

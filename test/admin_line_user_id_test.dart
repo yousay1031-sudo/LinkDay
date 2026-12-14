@@ -242,6 +242,9 @@ void main() {
     }
 
     Future<void> tapReal(WidgetTester tester, Key key) async {
+      // 欄を全部開くと画面より長くなる（出勤簿の欄を足した。2026-12-14）ので、押す前に見える位置へ
+      await tester.ensureVisible(find.byKey(key));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.runAsync(() async {
         await tester.tap(find.byKey(key));
         await Future<void>.delayed(const Duration(milliseconds: 300));

@@ -50,6 +50,16 @@ final Map<String, dynamic> _nonDefault = {
   // 2026-12-13: 運転日誌（既定は使わない・100km）
   'drivingLogEnabled': true,
   'odometerJumpKm': 250,
+  // 2026-12-14: 出勤簿（既定は使わない・60 分・分で入れる・10 分・16 時間・足し外しなし）
+  'timeClockEnabled': true,
+  'defaultBreakMinutes': 45,
+  'breakInputMode': 'press',
+  'clockSkewMinutes': 5,
+  'noOutHours': 12,
+  'holidaysAdded': [
+    {'date': '2026-12-28', 'name': '架空の休み'}
+  ],
+  'holidaysRemoved': ['2026-11-23'],
 };
 
 void main() {
@@ -108,6 +118,20 @@ void main() {
     '運転日誌': (
       {'drivingLogEnabled', 'odometerJumpKm'},
       () => svc.updateDrivingLog(enabled: false, odometerJumpKm: 120),
+    ),
+    '出勤簿': (
+      {'timeClockEnabled', 'defaultBreakMinutes', 'breakInputMode', 'clockSkewMinutes',
+        'noOutHours'},
+      () => svc.updateTimeClock(
+          enabled: false,
+          defaultBreakMinutes: 30,
+          breakInputMode: 'minutes',
+          clockSkewMinutes: 15,
+          noOutHours: 20),
+    ),
+    '祝日': (
+      {'holidaysRemoved'},
+      () => svc.setHoliday('2027-01-11', null),
     ),
     '業務日誌の選択肢': (
       {'journalActivityOptions'},

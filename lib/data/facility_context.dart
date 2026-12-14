@@ -50,6 +50,15 @@ class FsPaths {
   /// 車ごとの前回のメーターの数字: facilities/{facilityId}/vehicleOdometers/{車の番号}
   static const String vehicleOdometers = 'vehicleOdometers';
 
+  /// 出勤簿（2026-12-14）: 押した記録 facilities/{facilityId}/timePunches/{自動ID}（作るだけ）
+  static const String timePunches = 'timePunches';
+
+  /// 出勤簿の直しの記録: facilities/{facilityId}/timePunchEdits/{自動ID}（作るだけ）
+  static const String timePunchEdits = 'timePunchEdits';
+
+  /// 職員ごとの今日の状態: facilities/{facilityId}/staffPresence/{職員ID}（全員が読める）
+  static const String staffPresence = 'staffPresence';
+
   /// settings コレクション内の唯一のドキュメント ID
   static const String settingsDocId = 'app';
 }

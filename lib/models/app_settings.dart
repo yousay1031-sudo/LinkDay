@@ -1,5 +1,6 @@
 
 import '../data/audit.dart' show readTimestamp;
+import '../data/jp_holidays.dart';
 import '../data/fs_values.dart';
 
 /// アプリ設定モデル
@@ -113,6 +114,43 @@ class AppSettings {
   /// 運転日誌: 前回からの差がこれを超えたら確かめる（km）
   int odometerJumpKm;
 
+  // ── 出勤簿（2026-12-14 段A1・A2。項目の無い設定は既定値）────────────
+
+  /// 出勤簿を使うか（既定は使わない。使わない事業所の画面には何も増やさない）
+  bool timeClockEnabled;
+
+  /// いつもの休憩の分（退勤のときに最初から入っている）
+  int defaultBreakMinutes;
+
+  /// 休憩の入れ方: 'minutes'（退勤のときに分で入れる）| 'press'（休憩に入る・戻るを押す）
+  String breakInputMode;
+
+  /// 押した時刻と受け取った時刻のずれの目安（分）。これ以上なら印を出す
+  int clockSkewMinutes;
+
+  /// 出勤からこの時間たっても退勤が無ければ「退勤なし」
+  int noOutHours;
+
+  /// 事業所が足した祝日（日付 → 名前）・外した祝日（日付）
+  Map<String, String> holidaysAdded;
+  List<String> holidaysRemoved;
+
+  static const String breakModeMinutes = 'minutes';
+  static const String breakModePress = 'press';
+  static const int defaultDefaultBreakMinutes = 60;
+  static const ({int min, int max, int step}) defaultBreakRange = (min: 0, max: 180, step: 5);
+  static const int defaultClockSkewMinutes = 10;
+  static const ({int min, int max, int step}) clockSkewRange = (min: 1, max: 60, step: 1);
+  static const int defaultNoOutHours = 16;
+  static const ({int min, int max, int step}) noOutHoursRange = (min: 8, max: 24, step: 1);
+
+  /// 休憩を押して記録する形か
+  bool get pressBreaks => breakInputMode == breakModePress;
+
+  /// 出勤簿の「祝」に使う祝日（アプリの一覧 + 足したもの − 外したもの）
+  Map<String, String> get holidays =>
+      effectiveHolidays(added: holidaysAdded, removed: holidaysRemoved);
+
   static const int defaultOdometerJumpKm = 100;
   static const ({int min, int max, int step}) odometerJumpRange =
       (min: 10, max: 1000, step: 10);
@@ -168,7 +206,23 @@ class AppSettings {
     int? pickupAfterDismissalMinutes,
     this.drivingLogEnabled = false,
     int? odometerJumpKm,
-  })  : odometerJumpKm =
+    this.timeClockEnabled = false,
+    int? defaultBreakMinutes,
+    String? breakInputMode,
+    int? clockSkewMinutes,
+    int? noOutHours,
+    Map<String, String>? holidaysAdded,
+    List<String>? holidaysRemoved,
+  })  : defaultBreakMinutes =
+            clampTo(defaultBreakMinutes, defaultBreakRange, defaultDefaultBreakMinutes),
+        breakInputMode =
+            breakInputMode == breakModePress ? breakModePress : breakModeMinutes,
+        clockSkewMinutes =
+            clampTo(clockSkewMinutes, clockSkewRange, defaultClockSkewMinutes),
+        noOutHours = clampTo(noOutHours, noOutHoursRange, defaultNoOutHours),
+        holidaysAdded = Map<String, String>.from(holidaysAdded ?? const {}),
+        holidaysRemoved = List<String>.from(holidaysRemoved ?? const []),
+        odometerJumpKm =
             clampTo(odometerJumpKm, odometerJumpRange, defaultOdometerJumpKm),
         pickupAfterDismissalMinutes = clampTo(pickupAfterDismissalMinutes,
             pickupAfterDismissalRange, defaultPickupAfterDismissalMinutes),
@@ -360,6 +414,16 @@ class AppSettings {
         'pickupAfterDismissalMinutes': pickupAfterDismissalMinutes,
         'drivingLogEnabled': drivingLogEnabled,
         'odometerJumpKm': odometerJumpKm,
+        'timeClockEnabled': timeClockEnabled,
+        'defaultBreakMinutes': defaultBreakMinutes,
+        'breakInputMode': breakInputMode,
+        'clockSkewMinutes': clockSkewMinutes,
+        'noOutHours': noOutHours,
+        'holidaysAdded': [
+          for (final k in (holidaysAdded.keys.toList()..sort()))
+            {'date': k, 'name': holidaysAdded[k]}
+        ],
+        'holidaysRemoved': [...holidaysRemoved]..sort(),
       };
 
   factory AppSettings.fromFirestore(Map<String, dynamic> d) {
@@ -403,6 +467,21 @@ class AppSettings {
       // 項目の無い設定（2026-12-13 より前）は「使わない」・既定値（100km）
       drivingLogEnabled: d['drivingLogEnabled'] == true,
       odometerJumpKm: _intOrNull(d['odometerJumpKm']),
+      // 項目の無い設定（2026-12-14 より前）は「使わない」・既定値
+      timeClockEnabled: d['timeClockEnabled'] == true,
+      defaultBreakMinutes: _intOrNull(d['defaultBreakMinutes']),
+      breakInputMode: readString(d['breakInputMode']),
+      clockSkewMinutes: _intOrNull(d['clockSkewMinutes']),
+      noOutHours: _intOrNull(d['noOutHours']),
+      holidaysAdded: {
+        if (d['holidaysAdded'] is List)
+          for (final e in d['holidaysAdded'] as List)
+            if (e is Map && e['date'] is String && e['name'] is String)
+              e['date'] as String: e['name'] as String
+      },
+      holidaysRemoved: d['holidaysRemoved'] is List
+          ? readStringList(d['holidaysRemoved'])
+          : null,
     );
   }
 

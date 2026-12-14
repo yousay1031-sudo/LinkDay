@@ -24,6 +24,8 @@ import 'weekly_approval_screen.dart';
 import 'weekly_submission_screen.dart';
 import 'daily_journal_screen.dart';
 import 'driving_log_screen.dart';
+import 'time_clock_screen.dart';
+import '../data/account_session.dart';
 import 'next_day_booking_screen.dart';
 import 'customer_management_screen.dart';
 import 'settings_screen.dart';
@@ -259,10 +261,26 @@ class _HomeScreenState extends State<HomeScreen> {
     route: '/driving-log',
   );
 
+  /// 出勤簿（2026-12-14）。設定の「出勤簿を使う」のときだけ、職員管理の前に出す
+  static const _MenuItem _timeClockItem = _MenuItem(
+    title: '出勤簿',
+    icon: Icons.punch_clock_outlined,
+    color: Color(0xFF00695C),
+    route: '/time-clock',
+  );
+
   List<_MenuItem> get _visibleMenuItems {
-    if (!SettingsService.instance.getSettings().drivingLogEnabled) return _menuItems;
-    final i = _menuItems.indexWhere((m) => m.route == '/transport') + 1;
-    return [..._menuItems.take(i), _drivingLogItem, ..._menuItems.skip(i)];
+    final s = SettingsService.instance.getSettings();
+    var items = _menuItems;
+    if (s.drivingLogEnabled) {
+      final i = items.indexWhere((m) => m.route == '/transport') + 1;
+      items = [...items.take(i), _drivingLogItem, ...items.skip(i)];
+    }
+    if (s.timeClockEnabled) {
+      final i = items.indexWhere((m) => m.route == '/staff');
+      items = [...items.take(i), _timeClockItem, ...items.skip(i)];
+    }
+    return items;
   }
 
   /// 画面幅に応じたグリッド列数を返す
@@ -327,6 +345,14 @@ class _HomeScreenState extends State<HomeScreen> {
       Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => const DrivingLogScreen()),
+      );
+      return;
+    }
+    // 出勤簿（2026-12-14）
+    if (item.route == '/time-clock') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const TimeClockScreen()),
       );
       return;
     }
@@ -751,6 +777,14 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             // ヘッダーエリア
             _buildHeader(context),
+
+            // 出勤簿（2026-12-14）: 個人のスマホは、今押せるボタンを 1 つ（使う設定のときだけ）
+            if (SettingsService.instance.getSettings().timeClockEnabled &&
+                AccountSession.instance.isPersonal)
+              TimeClockHomeBar(
+                key: ValueKey('timeClockHomeBar_${AccountSession.instance.staffId}'),
+                margin: EdgeInsets.fromLTRB(padding, 0, padding, 4),
+              ),
 
             // Day 9: 支給超過見込みサマリー
             if (_overProjected.isNotEmpty)
