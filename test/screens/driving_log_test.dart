@@ -32,6 +32,7 @@ import 'package:linkday_app/utils/week_util.dart';
 import 'package:linkday_app/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/app_bar_checks.dart';
 import '../support/fake_backend.dart';
 
 /// 運転日誌（2026-12-13 段1）
@@ -276,6 +277,15 @@ void main() {
   }
 
   const planId = '${dk}_pickup_0';
+
+  testWidgets('帯の上の「月の一覧」・印刷の印が帯の色の上で読める（2026-12-14 オレンジの上にオレンジで見えなかった）', (t) async {
+    await setUpData(t);
+    await open(t, DrivingLogScreen(initialDate: day));
+    expect(find.byKey(const Key('driveOpenMonth')), findsOneWidget);
+    expectAppBarReadable(t);
+    await open(t, DrivingLogMonthScreen(initialMonth: day), size: const Size(1280, 900));
+    expectAppBarReadable(t);
+  });
 
   testWidgets('幅 390: 出発 → 帰社（最初の 1 回・欠席の児童は外れた下書き）→ 前回の数字が残る', (t) async {
     await setUpData(t);

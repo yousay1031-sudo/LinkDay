@@ -24,6 +24,7 @@ import 'package:linkday_app/theme/app_theme.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/app_bar_checks.dart';
 import '../support/fake_backend.dart';
 
 /// 出勤簿（2026-12-14 段A1・A2）: 打刻・今日の状態・月の出勤簿・直し・印刷
@@ -236,6 +237,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byKey(const Key('homePunch_out')), findsOneWidget);
     // 退勤は休憩の分を確かめてから
+    TimeClockService.instance.now = () => at(14, 17, 30);
     await tap(t, find.byKey(const Key('homePunch_out')));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('homeBreakOk')), findsOneWidget);
@@ -314,6 +316,106 @@ void main() {
     expect(printed!.single.editRows.single[2], '退勤を押し忘れた');
     // 本人の画面では、ほかの職員の記録は出ない（読み方も本人の分だけ）
     expect(printed!.single.rows.where((r) => r.dayKey == '2026-12-02').single.cells[3], '9:00');
+  });
+
+  testWidgets('退勤: 休憩の分が出勤から退勤までの時間以上なら確かめる。「直す」なら記録しない・「このまま」なら記録する', (t) async {
+    await setUpData(t);
+    await open(t, const TimeClockScreen());
+    await tap(t, find.byKey(const Key('timeClockStaff_s-h')));
+    await t.pumpAndSettle();
+    await tap(t, find.byKey(const Key('punch_in')));
+    await t.pump(const Duration(seconds: 9));
+    await t.pumpAndSettle();
+
+    TimeClockService.instance.now = () => at(14, 8, 59); // 出勤 8:58 から 1 分
+    await tap(t, find.byKey(const Key('timeClockStaff_s-h')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('breakMinutes')), '55');
+    await tap(t, find.byKey(const Key('punch_out')));
+    await t.pumpAndSettle();
+    expect(find.text('休憩 55分は、働いた時間 1分より長くなっています。このまま記録しますか'), findsOneWidget);
+    await tap(t, find.byKey(const Key('breakLongBack')));
+    await t.pumpAndSettle();
+    expect((await docs(t, FsPaths.timePunches)).where((p) => p['kind'] == 'out'), isEmpty);
+    expect(find.byKey(const Key('punch_out')), findsOneWidget); // 押す前の画面のまま
+
+    await tap(t, find.byKey(const Key('punch_out')));
+    await t.pumpAndSettle();
+    await tap(t, find.byKey(const Key('breakLongOk')));
+    await t.pumpAndSettle();
+    final out = (await docs(t, FsPaths.timePunches)).singleWhere((p) => p['kind'] == 'out');
+    expect(out['breakMinutes'], 55);
+    await t.pump(const Duration(seconds: 9));
+    await t.pumpAndSettle();
+  });
+
+  testWidgets('退勤: 休憩が短いときは聞かない。個人のスマホでも「直す」なら休憩の欄に戻る', (t) async {
+    await setUpData(t, personal: haru.id);
+    await open(t, const HomeScreen());
+    await tap(t, find.byKey(const Key('homePunch_in')));
+    await t.pump(const Duration(seconds: 9));
+    await t.pumpAndSettle();
+    TimeClockService.instance.now = () => at(14, 9, 58); // 1 時間
+    await tap(t, find.byKey(const Key('homePunch_out')));
+    await t.pumpAndSettle();
+    await tap(t, find.byKey(const Key('homeBreakOk'))); // いつもの 60 分 = 1 時間
+    await t.pumpAndSettle();
+    expect(find.text('休憩 60分は、働いた時間 1時間と同じです。このまま記録しますか'), findsOneWidget);
+    await tap(t, find.byKey(const Key('breakLongBack')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('homeBreakOk')), findsOneWidget); // 休憩の欄にもう一度
+    await t.enterText(find.byKey(const Key('breakMinutes')), '15');
+    await tap(t, find.byKey(const Key('homeBreakOk')));
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const Key('breakLongOk')), findsNothing);
+    final out = (await docs(t, FsPaths.timePunches)).singleWhere((p) => p['kind'] == 'out');
+    expect(out['breakMinutes'], 15);
+    await t.pump(const Duration(seconds: 9));
+    await t.pumpAndSettle();
+  });
+
+  test('職員ごとの色: 赤・ピンク・オレンジ・黄（エラー・注意・帯の色）を候補に入れない', () {
+    double hue(Color c) => HSVColor.fromColor(c).hue;
+    expect(staffColors.length, greaterThanOrEqualTo(6));
+    for (final c in staffColors) {
+      expect(c, isNot(anyOf(AppColors.error, AppColors.warning, AppColors.primary,
+          AppColors.primaryDark, AppColors.primaryLight)));
+      final h = hue(c);
+      // 赤〜黄（0〜65 度）と、赤紫〜赤（320〜360 度）は使わない
+      expect(h > 65 && h < 320, isTrue, reason: '色 ${c.toARGB32().toRadixString(16)} は赤〜黄に近い');
+    }
+    for (final id in ['dummy-s001', 'dummy-s002', 'dummy-s003', 's-a', 's-h']) {
+      expect(staffColors, contains(staffColorOf(id)));
+    }
+  });
+
+  testWidgets('出勤・退勤の画面の帯はふだんの色（職員ごとの色で塗らない）', (t) async {
+    await setUpData(t);
+    await open(t, const TimeClockScreen());
+    await tap(t, find.byKey(const Key('timeClockStaff_s-h')));
+    await t.pumpAndSettle();
+    final bar = t.widget<AppBar>(find.byType(AppBar).last);
+    expect(bar.backgroundColor, isNull);
+    expect(bar.foregroundColor, isNull);
+  });
+
+  testWidgets('帯の上のボタン（自分の出勤簿・全員の出勤簿・印刷・全員分を印刷）が帯の色の上で読める', (t) async {
+    await setUpData(t, personal: admin.id);
+    await open(t, const TimeClockScreen(), size: const Size(1280, 900));
+    expect(find.byKey(const Key('timeClockAllSheets')), findsOneWidget);
+    expect(find.byKey(const Key('timeClockMySheet')), findsOneWidget);
+    expectAppBarReadable(t);
+    await open(t, TimeSheetAllScreen(initialMonth: DateTime(2026, 12), printer: (d, y, m) async {}),
+        size: const Size(1280, 900));
+    expect(find.byKey(const Key('sheetPrintAll')), findsOneWidget);
+    expectAppBarReadable(t);
+    await open(
+        t,
+        TimeSheetScreen(
+            staffId: admin.id, staffName: admin.name, initialMonth: DateTime(2026, 12), printer: (d, y, m) async {}),
+        size: const Size(1280, 900));
+    expect(find.byKey(const Key('sheetPrint')), findsOneWidget);
+    expectAppBarReadable(t);
   });
 
   testWidgets('管理者: 全員の出勤簿 → 職員の月の出勤簿 → 直す（印は管理者）。全員分をまとめて印刷', (t) async {

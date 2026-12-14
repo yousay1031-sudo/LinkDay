@@ -14,14 +14,59 @@ import '../services/staff_service.dart';
 import '../services/time_clock_service.dart';
 import '../theme/app_theme.dart';
 import 'time_sheet_screen.dart';
+import '../widgets/app_bar_buttons.dart';
 
-/// 職員ごとの色（名前の札と押す画面で同じ色。間違えて他の人の分を押さないための目印）
+/// 職員ごとの色の候補（名前の札と押す画面の名前の枠で同じ色。間違えて他の人の分を
+/// 押さないための目印）。赤・ピンク・オレンジ・黄（エラー・注意・帯の色に近いもの）は入れない
+/// （2026-12-14。赤の人の画面がエラーの画面に見えた）。test/screens/time_clock_test.dart で確かめる
+const staffColors = <Color>[
+  Color(0xFF1565C0), // 青
+  Color(0xFF2E7D32), // 緑
+  Color(0xFF6A1B9A), // 紫
+  Color(0xFF00838F), // 青緑
+  Color(0xFF37474F), // 灰青
+  Color(0xFF558B2F), // 黄緑
+  Color(0xFF283593), // 藍
+];
+
+/// 「1時間5分」「55分」
+String spanLabel(int minutes) =>
+    minutes >= 60 ? '${minutes ~/ 60}時間${minutes % 60 == 0 ? '' : '${minutes % 60}分'}' : '$minutes分';
+
+/// 退勤のときの休憩の分が、出勤から退勤までの時間以上なら確かめる（2026-12-14）。
+/// 記録してよければ true（短いとき・出勤の時刻がわからないときは聞かずに true）。
+/// 「休憩に入る・戻る」を押す形では使わない（分を入れないため）
+Future<bool> confirmLongBreak(BuildContext context,
+    {required int breakMinutes, required DateTime? inAt, required DateTime outAt}) async {
+  if (inAt == null || breakMinutes <= 0) return true;
+  final span = outAt.difference(inAt).inMinutes;
+  if (span < 0 || breakMinutes < span) return true;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('休憩の分を確かめてください'),
+      content: Text('休憩 $breakMinutes分は、働いた時間 ${spanLabel(span)}'
+          '${breakMinutes == span ? 'と同じです' : 'より長くなっています'}。'
+          'このまま記録しますか'),
+      actions: [
+        TextButton(
+          key: const Key('breakLongBack'),
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('休憩の分を直す'),
+        ),
+        FilledButton(
+          key: const Key('breakLongOk'),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('このまま記録する'),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
 Color staffColorOf(String staffId) {
-  const colors = [
-    Color(0xFF1565C0), Color(0xFF2E7D32), Color(0xFF6A1B9A), Color(0xFFC62828),
-    Color(0xFFEF6C00), Color(0xFF00838F), Color(0xFF4E342E), Color(0xFF37474F),
-    Color(0xFFAD1457), Color(0xFF558B2F),
-  ];
+  const colors = staffColors;
   var h = 0;
   for (final c in staffId.codeUnits) {
     h = (h * 31 + c) & 0x7fffffff;
@@ -108,7 +153,7 @@ class _TimeClockScreenState extends State<TimeClockScreen> {
         title: const Text('出勤簿'),
         actions: [
           if (acc.isPersonal && me != null)
-            TextButton.icon(
+            AppBarTextButton(
               key: const Key('timeClockMySheet'),
               onPressed: () {
                 final s = StaffService.instance.getById(me);
@@ -121,7 +166,7 @@ class _TimeClockScreenState extends State<TimeClockScreen> {
               label: const Text('自分の出勤簿'),
             ),
           if (acc.isAdmin)
-            TextButton.icon(
+            AppBarTextButton(
               key: const Key('timeClockAllSheets'),
               onPressed: () => Navigator.push(
                   context, MaterialPageRoute(builder: (_) => const TimeSheetAllScreen())),
@@ -326,12 +371,16 @@ class _TimePunchScreenState extends State<TimePunchScreen> {
     super.dispose();
   }
 
-  void _press(PunchKind k) {
+  Future<void> _press(PunchKind k) async {
     final s = SettingsService.instance.getSettings();
     int? br;
     if (k == PunchKind.clockOut && !s.pressBreaks) {
       br = (int.tryParse(_break.text.trim()) ?? s.defaultBreakMinutes)
           .clamp(0, TimePunch.maxBreakMinutes);
+      // 休憩が出勤から退勤までの時間以上なら確かめる（「直す」なら押していないことにする）
+      final ok = await confirmLongBreak(context,
+          breakMinutes: br, inAt: _presence?.inAt, outAt: TimeClockService.instance.now());
+      if (!ok || !mounted) return;
     }
     final r = TimeClockService.instance.punch(widget.staff, k,
         current: _presence, breakMinutes: br, noOutHours: s.noOutHours);
@@ -375,9 +424,8 @@ class _TimePunchScreenState extends State<TimePunchScreen> {
     final color = staffColorOf(widget.staff.id);
     return Scaffold(
       appBar: AppBar(
+        // 帯はふだんの色のまま（職員ごとの色は名前の枠だけ）
         title: const Text('出勤・退勤'),
-        backgroundColor: color,
-        foregroundColor: Colors.white,
       ),
       body: SafeArea(
         child: ListView(
@@ -567,8 +615,17 @@ class _TimeClockHomeBarState extends State<TimeClockHomeBar> {
     final s = SettingsService.instance.getSettings();
     int? br;
     if (k == PunchKind.clockOut && !s.pressBreaks) {
-      br = await _askBreak(s.defaultBreakMinutes);
-      if (br == null) return;
+      // 休憩が出勤から退勤までの時間以上なら確かめる。「直す」なら休憩の欄をもう一度
+      var ask = s.defaultBreakMinutes;
+      while (true) {
+        br = await _askBreak(ask);
+        if (br == null || !mounted) return;
+        final ok = await confirmLongBreak(context,
+            breakMinutes: br, inAt: _p?.inAt, outAt: TimeClockService.instance.now());
+        if (!mounted) return;
+        if (ok) break;
+        ask = br;
+      }
     }
     final r = TimeClockService.instance
         .punch(me, k, current: _p, breakMinutes: br, noOutHours: s.noOutHours);
@@ -590,31 +647,8 @@ class _TimeClockHomeBarState extends State<TimeClockHomeBar> {
     ));
   }
 
-  Future<int?> _askBreak(int def) async {
-    final ctrl = TextEditingController(text: '$def');
-    final v = await showDialog<int>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('退勤'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('休憩の分（いつもと違う日だけ直してください）'),
-          const SizedBox(height: 12),
-          BreakMinutesField(controller: ctrl),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('やめる')),
-          FilledButton(
-            key: const Key('homeBreakOk'),
-            onPressed: () => Navigator.pop(
-                ctx, (int.tryParse(ctrl.text.trim()) ?? def).clamp(0, TimePunch.maxBreakMinutes)),
-            child: const Text('退勤する'),
-          ),
-        ],
-      ),
-    );
-    ctrl.dispose();
-    return v;
-  }
+  Future<int?> _askBreak(int def) =>
+      showDialog<int>(context: context, builder: (_) => _BreakDialog(initial: def));
 
   @override
   Widget build(BuildContext context) {
@@ -671,4 +705,43 @@ class _TimeClockHomeBarState extends State<TimeClockHomeBar> {
       ),
     );
   }
+}
+
+/// 個人のスマホの退勤: 休憩の分を聞く。入力欄はダイアログが持つ（閉じる途中で捨てない）
+class _BreakDialog extends StatefulWidget {
+  const _BreakDialog({required this.initial});
+
+  final int initial;
+
+  @override
+  State<_BreakDialog> createState() => _BreakDialogState();
+}
+
+class _BreakDialogState extends State<_BreakDialog> {
+  late final TextEditingController _ctrl = TextEditingController(text: '${widget.initial}');
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('退勤'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('休憩の分（いつもと違う日だけ直してください）'),
+          const SizedBox(height: 12),
+          BreakMinutesField(controller: _ctrl),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('やめる')),
+          FilledButton(
+            key: const Key('homeBreakOk'),
+            onPressed: () => Navigator.pop(context,
+                (int.tryParse(_ctrl.text.trim()) ?? widget.initial).clamp(0, TimePunch.maxBreakMinutes)),
+            child: const Text('退勤する'),
+          ),
+        ],
+      );
 }

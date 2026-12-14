@@ -13,6 +13,7 @@ import '../services/staff_service.dart';
 import '../services/time_clock_service.dart';
 import '../services/time_sheet_pdf_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/app_bar_buttons.dart';
 
 typedef TimeSheetPrinter = Future<void> Function(
     List<TimeSheetPrintData> sheets, int year, int month);
@@ -178,7 +179,7 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
       appBar: AppBar(
         title: Text('出勤簿　${widget.staffName}'),
         actions: [
-          TextButton.icon(
+          AppBarTextButton(
             key: const Key('sheetPrint'),
             onPressed: _loaded && _error == null ? () => _print(m) : null,
             icon: const Icon(Icons.print_outlined),
@@ -779,7 +780,7 @@ class _TimeSheetAllScreenState extends State<TimeSheetAllScreen> {
       appBar: AppBar(
         title: const Text('全員の出勤簿'),
         actions: [
-          TextButton.icon(
+          AppBarTextButton(
             key: const Key('sheetPrintAll'),
             onPressed: _loaded && _error == null ? () => _printAll(sheets) : null,
             icon: const Icon(Icons.print_outlined),

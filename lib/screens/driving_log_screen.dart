@@ -18,6 +18,7 @@ import '../theme/app_theme.dart';
 import '../widgets/motion/success_feedback.dart';
 import 'driving_log_month_screen.dart';
 import 'driving_log_widgets.dart';
+import '../widgets/app_bar_buttons.dart';
 
 /// 運転日誌（2026-12-13 段1）: 今日の運行の一覧。
 ///
@@ -279,9 +280,8 @@ class _DrivingLogScreenState extends State<DrivingLogScreen> {
       appBar: AppBar(
         title: const Text('運転日誌'),
         actions: [
-          TextButton.icon(
+          AppBarTextButton(
             key: const Key('driveOpenMonth'),
-            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
                 builder: (_) => DrivingLogMonthScreen(initialMonth: _date))),
             icon: const Icon(Icons.table_chart_outlined),
