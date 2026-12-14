@@ -177,36 +177,12 @@ class SettingsService extends ChangeNotifier {
   Future<void> updateFacility(String name, String address) async {
     final current = getSettings();
     final addressChanged = current.facilityAddress != address;
-    final updated = AppSettings(
-      facilityName: name,
-      facilityAddress: address,
-      // 住所変更時は Geocoding キャッシュをクリア
-      facilityLat: addressChanged ? null : current.facilityLat,
-      facilityLng: addressChanged ? null : current.facilityLng,
-      vehicleCount: current.vehicleCount,
-      vehicleNames: current.vehicleNames,
-      vehicleCapacities: current.vehicleCapacities,
-      maxStudentsPerDay: current.maxStudentsPerDay,
-      defaultPickupStart: current.defaultPickupStart,
-      defaultDropoffEnd: current.defaultDropoffEnd,
-      // Day 11: 新フィールドを引き継ぐ（落とすと通知設定が既定値に戻る）
-      vacancyReplyDeadline: current.vacancyReplyDeadline,
-      vacancyMessageTemplate: current.vacancyMessageTemplate,
-      slotTtlHours: current.slotTtlHours,
-      adminLineUserId: current.adminLineUserId,
-      // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: current.journalActivityOptions,
-      dropoffEnabled: current.dropoffEnabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'facilityName': name,
+      'facilityAddress': address,
+      'facilityLat': addressChanged ? null : current.facilityLat,
+      'facilityLng': addressChanged ? null : current.facilityLng,
+    });
     await _save(updated, '事業所情報');
     debugPrint('[SettingsService] facility updated: $name');
   }
@@ -218,35 +194,11 @@ class SettingsService extends ChangeNotifier {
     List<int> capacities,
   ) async {
     final current = getSettings();
-    final updated = AppSettings(
-      facilityName: current.facilityName,
-      facilityAddress: current.facilityAddress,
-      facilityLat: current.facilityLat,
-      facilityLng: current.facilityLng,
-      vehicleCount: count,
-      vehicleNames: names,
-      vehicleCapacities: capacities,
-      maxStudentsPerDay: current.maxStudentsPerDay,
-      defaultPickupStart: current.defaultPickupStart,
-      defaultDropoffEnd: current.defaultDropoffEnd,
-      // Day 11: 新フィールドを引き継ぐ（落とすと通知設定が既定値に戻る）
-      vacancyReplyDeadline: current.vacancyReplyDeadline,
-      vacancyMessageTemplate: current.vacancyMessageTemplate,
-      slotTtlHours: current.slotTtlHours,
-      adminLineUserId: current.adminLineUserId,
-      // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: current.journalActivityOptions,
-      dropoffEnabled: current.dropoffEnabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'vehicleCount': count,
+      'vehicleNames': names,
+      'vehicleCapacities': capacities,
+    });
     await _save(updated, '車両');
     debugPrint('[SettingsService] vehicles updated: count=$count');
   }
@@ -258,34 +210,11 @@ class SettingsService extends ChangeNotifier {
     int maxStudents,
   ) async {
     final current = getSettings();
-    final updated = AppSettings(
-      facilityName: current.facilityName,
-      facilityAddress: current.facilityAddress,
-      facilityLat: current.facilityLat,
-      facilityLng: current.facilityLng,
-      vehicleCount: current.vehicleCount,
-      vehicleNames: current.vehicleNames,
-      vehicleCapacities: current.vehicleCapacities,
-      maxStudentsPerDay: maxStudents,
-      defaultPickupStart: pickupStart,
-      defaultDropoffEnd: dropoffEnd,
-      vacancyReplyDeadline: current.vacancyReplyDeadline,
-      vacancyMessageTemplate: current.vacancyMessageTemplate,
-      slotTtlHours: current.slotTtlHours,
-      adminLineUserId: current.adminLineUserId,
-      // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: current.journalActivityOptions,
-      dropoffEnabled: current.dropoffEnabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'maxStudentsPerDay': maxStudents,
+      'defaultPickupStart': pickupStart,
+      'defaultDropoffEnd': dropoffEnd,
+    });
     await _save(updated, '運営時間');
     debugPrint('[SettingsService] operating hours updated');
   }
@@ -293,35 +222,10 @@ class SettingsService extends ChangeNotifier {
   /// Geocoding 結果をキャッシュとして保存する
   Future<void> saveFacilityGeocode(double lat, double lng) async {
     final current = getSettings();
-    final updated = AppSettings(
-      facilityName: current.facilityName,
-      facilityAddress: current.facilityAddress,
-      facilityLat: lat,
-      facilityLng: lng,
-      vehicleCount: current.vehicleCount,
-      vehicleNames: current.vehicleNames,
-      vehicleCapacities: current.vehicleCapacities,
-      maxStudentsPerDay: current.maxStudentsPerDay,
-      defaultPickupStart: current.defaultPickupStart,
-      defaultDropoffEnd: current.defaultDropoffEnd,
-      // Day 11: 新フィールドを引き継ぐ（落とすと通知設定が既定値に戻る）
-      vacancyReplyDeadline: current.vacancyReplyDeadline,
-      vacancyMessageTemplate: current.vacancyMessageTemplate,
-      slotTtlHours: current.slotTtlHours,
-      adminLineUserId: current.adminLineUserId,
-      // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: current.journalActivityOptions,
-      dropoffEnabled: current.dropoffEnabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'facilityLat': lat,
+      'facilityLng': lng,
+    });
     await _save(updated, '事業所の位置');
     debugPrint('[SettingsService] geocode saved: $lat, $lng');
   }
@@ -332,34 +236,9 @@ class SettingsService extends ChangeNotifier {
   /// 他の設定は一切変更しない。
   Future<void> updateSlotTtlHours(int hours) async {
     final current = getSettings();
-    final updated = AppSettings(
-      facilityName: current.facilityName,
-      facilityAddress: current.facilityAddress,
-      facilityLat: current.facilityLat,
-      facilityLng: current.facilityLng,
-      vehicleCount: current.vehicleCount,
-      vehicleNames: current.vehicleNames,
-      vehicleCapacities: current.vehicleCapacities,
-      maxStudentsPerDay: current.maxStudentsPerDay,
-      defaultPickupStart: current.defaultPickupStart,
-      defaultDropoffEnd: current.defaultDropoffEnd,
-      vacancyReplyDeadline: current.vacancyReplyDeadline,
-      vacancyMessageTemplate: current.vacancyMessageTemplate,
-      slotTtlHours: AppSettings.clampSlotTtlHours(hours),
-      adminLineUserId: current.adminLineUserId,
-      // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: current.journalActivityOptions,
-      dropoffEnabled: current.dropoffEnabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'slotTtlHours': AppSettings.clampSlotTtlHours(hours),
+    });
     await _save(updated, 'LINE応募の受付時間');
     debugPrint('[SettingsService] slotTtlHours updated: ${updated.slotTtlHours}');
   }
@@ -378,34 +257,9 @@ class SettingsService extends ChangeNotifier {
       return false;
     }
     final current = getSettings();
-    final updated = AppSettings(
-      facilityName: current.facilityName,
-      facilityAddress: current.facilityAddress,
-      facilityLat: current.facilityLat,
-      facilityLng: current.facilityLng,
-      vehicleCount: current.vehicleCount,
-      vehicleNames: current.vehicleNames,
-      vehicleCapacities: current.vehicleCapacities,
-      maxStudentsPerDay: current.maxStudentsPerDay,
-      defaultPickupStart: current.defaultPickupStart,
-      defaultDropoffEnd: current.defaultDropoffEnd,
-      vacancyReplyDeadline: current.vacancyReplyDeadline,
-      vacancyMessageTemplate: current.vacancyMessageTemplate,
-      slotTtlHours: current.slotTtlHours,
-      adminLineUserId: normalized,
-      // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: current.journalActivityOptions,
-      dropoffEnabled: current.dropoffEnabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'adminLineUserId': normalized,
+    });
     await _save(updated, '管理者 LINE userId');
     // 生の userId はログに出さない（設定有無のみ）
     debugPrint(
@@ -429,34 +283,10 @@ class SettingsService extends ChangeNotifier {
         ? AppSettings.defaultVacancyMessageTemplate
         : template;
 
-    final updated = AppSettings(
-      facilityName: current.facilityName,
-      facilityAddress: current.facilityAddress,
-      facilityLat: current.facilityLat,
-      facilityLng: current.facilityLng,
-      vehicleCount: current.vehicleCount,
-      vehicleNames: current.vehicleNames,
-      vehicleCapacities: current.vehicleCapacities,
-      maxStudentsPerDay: current.maxStudentsPerDay,
-      defaultPickupStart: current.defaultPickupStart,
-      defaultDropoffEnd: current.defaultDropoffEnd,
-      vacancyReplyDeadline: safeDeadline,
-      vacancyMessageTemplate: safeTemplate,
-      slotTtlHours: current.slotTtlHours,
-      adminLineUserId: current.adminLineUserId,
-      // 予約の項目も引き継ぐ（落とすと保存のたびに既定値へ戻る）
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: current.journalActivityOptions,
-      dropoffEnabled: current.dropoffEnabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'vacancyReplyDeadline': safeDeadline,
+      'vacancyMessageTemplate': safeTemplate,
+    });
     await _save(updated, '空き枠通知');
     debugPrint('[SettingsService] vacancy notice updated: deadline=$safeDeadline');
   }
@@ -465,33 +295,9 @@ class SettingsService extends ChangeNotifier {
   /// 空・重複・長すぎるものは除く（[AppSettings.normalizeJournalActivityOptions]）。
   Future<void> updateJournalActivityOptions(List<String> options) async {
     final current = getSettings();
-    final updated = AppSettings(
-      facilityName: current.facilityName,
-      facilityAddress: current.facilityAddress,
-      facilityLat: current.facilityLat,
-      facilityLng: current.facilityLng,
-      vehicleCount: current.vehicleCount,
-      vehicleNames: current.vehicleNames,
-      vehicleCapacities: current.vehicleCapacities,
-      maxStudentsPerDay: current.maxStudentsPerDay,
-      defaultPickupStart: current.defaultPickupStart,
-      defaultDropoffEnd: current.defaultDropoffEnd,
-      vacancyReplyDeadline: current.vacancyReplyDeadline,
-      vacancyMessageTemplate: current.vacancyMessageTemplate,
-      slotTtlHours: current.slotTtlHours,
-      adminLineUserId: current.adminLineUserId,
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: options,
-      dropoffEnabled: current.dropoffEnabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'journalActivityOptions': options,
+    });
     await _save(updated, '業務日誌の内容の選択肢');
   }
 
@@ -499,33 +305,9 @@ class SettingsService extends ChangeNotifier {
   /// お送りのルートのデータは消さない（「行う」に戻すと今までどおり出る）。
   Future<void> updateDropoffEnabled(bool enabled) async {
     final current = getSettings();
-    final updated = AppSettings(
-      facilityName: current.facilityName,
-      facilityAddress: current.facilityAddress,
-      facilityLat: current.facilityLat,
-      facilityLng: current.facilityLng,
-      vehicleCount: current.vehicleCount,
-      vehicleNames: current.vehicleNames,
-      vehicleCapacities: current.vehicleCapacities,
-      maxStudentsPerDay: current.maxStudentsPerDay,
-      defaultPickupStart: current.defaultPickupStart,
-      defaultDropoffEnd: current.defaultDropoffEnd,
-      vacancyReplyDeadline: current.vacancyReplyDeadline,
-      vacancyMessageTemplate: current.vacancyMessageTemplate,
-      slotTtlHours: current.slotTtlHours,
-      adminLineUserId: current.adminLineUserId,
-      staffPinEnabled: current.staffPinEnabled,
-      journalActivityOptions: current.journalActivityOptions,
-      dropoffEnabled: enabled,
-      tripWindowMinutes: current.tripWindowMinutes,
-      maxWaitMinutes: current.maxWaitMinutes,
-      vehicleTurnaroundMinutes: current.vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: current.maxTripsPerVehicle,
-      dropLongWaitTrips: current.dropLongWaitTrips,
-      pickupAfterDismissalMinutes: current.pickupAfterDismissalMinutes,
-      drivingLogEnabled: current.drivingLogEnabled,
-      odometerJumpKm: current.odometerJumpKm,
-    );
+    final updated = current.copyWithData({
+      'dropoffEnabled': enabled,
+    });
     await _save(updated, '帰りのお送り');
   }
 
@@ -538,10 +320,7 @@ class SettingsService extends ChangeNotifier {
     bool? dropLongWaitTrips,
   }) async {
     final current = getSettings();
-    final d = current.toFirestoreData();
-    final updated = AppSettings.fromFirestore({
-      ...d,
-      'updatedAt': null,
+    final updated = current.copyWithData({
       if (tripWindowMinutes != null) 'tripWindowMinutes': tripWindowMinutes,
       if (maxWaitMinutes != null) 'maxWaitMinutes': maxWaitMinutes,
       if (vehicleTurnaroundMinutes != null)
@@ -555,9 +334,7 @@ class SettingsService extends ChangeNotifier {
   /// 下校から何分後に迎えに行くか（段2。担当者が必要）
   Future<void> updatePickupAfterDismissal(int minutes) async {
     final current = getSettings();
-    final updated = AppSettings.fromFirestore({
-      ...current.toFirestoreData(),
-      'updatedAt': null,
+    final updated = current.copyWithData({
       'pickupAfterDismissalMinutes': minutes,
     });
     await _save(updated, '下校から迎えに行くまで');
@@ -566,9 +343,7 @@ class SettingsService extends ChangeNotifier {
   /// 運転日誌（2026-12-13）: 使うか・前回からの差の目安（km）。担当者が必要。省略した項目は今のまま
   Future<void> updateDrivingLog({bool? enabled, int? odometerJumpKm}) async {
     final current = getSettings();
-    final updated = AppSettings.fromFirestore({
-      ...current.toFirestoreData(),
-      'updatedAt': null,
+    final updated = current.copyWithData({
       if (enabled != null) 'drivingLogEnabled': enabled,
       if (odometerJumpKm != null) 'odometerJumpKm': odometerJumpKm,
     });

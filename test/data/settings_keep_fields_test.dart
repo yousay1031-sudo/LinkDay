@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:linkday_app/data/facility_context.dart';
+import 'package:linkday_app/models/app_settings.dart';
 import 'package:linkday_app/services/settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +47,9 @@ final Map<String, dynamic> _nonDefault = {
   'dropLongWaitTrips': true,
   // 2026-12-05: 下校から迎えに行くまで（既定は 10 分）
   'pickupAfterDismissalMinutes': 25,
+  // 2026-12-13: 運転日誌（既定は使わない・100km）
+  'drivingLogEnabled': true,
+  'odometerJumpKm': 250,
 };
 
 void main() {
@@ -100,11 +104,32 @@ void main() {
       {'pickupAfterDismissalMinutes'},
       () => svc.updatePickupAfterDismissal(15),
     ),
+    '帰りのお送り': ({'dropoffEnabled'}, () => svc.updateDropoffEnabled(false)),
+    '運転日誌': (
+      {'drivingLogEnabled', 'odometerJumpKm'},
+      () => svc.updateDrivingLog(enabled: false, odometerJumpKm: 120),
+    ),
     '業務日誌の選択肢': (
       {'journalActivityOptions'},
       () => svc.updateJournalActivityOptions(['別の内容']),
     ),
   };
+
+  test('見本の設定は、保存する全部の項目を既定値と違う値で持っている（項目を足したらここにも足す）', () {
+    final defaults = AppSettings().toFirestoreData();
+    expect(_nonDefault.keys.toSet(), defaults.keys.toSet());
+    for (final k in defaults.keys) {
+      expect(_nonDefault[k], isNot(defaults[k]), reason: k);
+    }
+  });
+
+  test('一部の項目だけを変えた写し（copyWithData）は、ほかの全部の項目を保つ', () {
+    final base = AppSettings.fromFirestore(_nonDefault);
+    final copy = base.copyWithData({'maxStudentsPerDay': 3}).toFirestoreData();
+    for (final k in _nonDefault.keys) {
+      expect(copy[k], k == 'maxStudentsPerDay' ? 3 : _nonDefault[k], reason: k);
+    }
+  });
 
   for (final MapEntry(key: name, value: (changed, save)) in cases.entries) {
     test('$name を保存しても、ほかの項目（staffPinEnabled を含む）は変わらない', () async {

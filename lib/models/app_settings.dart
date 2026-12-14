@@ -206,34 +206,14 @@ class AppSettings {
       if (i < vehicleCapacities.length) return vehicleCapacities[i];
       return 5;
     });
-    return AppSettings(
-      facilityName: facilityName,
-      facilityAddress: facilityAddress,
-      facilityLat: facilityLat,
-      facilityLng: facilityLng,
-      vehicleCount: count,
-      vehicleNames: names,
-      vehicleCapacities: caps,
-      maxStudentsPerDay: maxStudentsPerDay,
-      defaultPickupStart: defaultPickupStart,
-      defaultDropoffEnd: defaultDropoffEnd,
-      vacancyReplyDeadline: vacancyReplyDeadline,
-      vacancyMessageTemplate: vacancyMessageTemplate,
-      slotTtlHours: slotTtlHours,
-      adminLineUserId: adminLineUserId,
-      staffPinEnabled: staffPinEnabled,
-      journalActivityOptions: journalActivityOptions,
-      dropoffEnabled: dropoffEnabled,
-      tripWindowMinutes: tripWindowMinutes,
-      maxWaitMinutes: maxWaitMinutes,
-      vehicleTurnaroundMinutes: vehicleTurnaroundMinutes,
-      maxTripsPerVehicle: maxTripsPerVehicle,
-      dropLongWaitTrips: dropLongWaitTrips,
-      pickupAfterDismissalMinutes: pickupAfterDismissalMinutes,
-      drivingLogEnabled: drivingLogEnabled,
-      odometerJumpKm: odometerJumpKm,
-    );
+    return copyWithData({'vehicleCount': count, 'vehicleNames': names, 'vehicleCapacities': caps});
   }
+
+  /// [changes] の項目だけを変えた写しを返す（項目名は [toFirestoreData] と同じ）。
+  /// 設定の項目を足しても、ここと保存の処理を直さずに済むよう、全部の項目を
+  /// [toFirestoreData] → [AppSettings.fromFirestore] で写す（落とした項目が既定値に戻らない）。
+  AppSettings copyWithData(Map<String, Object?> changes) =>
+      AppSettings.fromFirestore({...toFirestoreData(), ...changes});
 
   /// 画面の上のバーと PDF に出す事業所名。設定の事業所名が空（空白だけを含む）なら
   /// 「事業所名 未設定」
