@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
 import '../data/account_session.dart';
 import '../data/staff_session.dart';
 import '../models/app_settings.dart';
+import '../models/shift.dart';
 import '../models/time_punch.dart';
 import '../services/settings_service.dart';
+import '../services/shift_service.dart';
 import '../services/staff_service.dart';
 import '../services/time_clock_service.dart';
 import '../services/time_sheet_pdf_service.dart';
@@ -93,6 +95,12 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
   bool _loaded = false;
   String? _error;
 
+  // シフトの予定（シフトを使う設定のときだけ。2026-12-14 段B1）
+  StreamSubscription<ShiftMonth>? _shSub;
+  StreamSubscription<Map<int, CalendarOverride>>? _calSub;
+  ShiftMonth? _shift;
+  Map<int, CalendarOverride> _overrides = const {};
+
   @override
   void initState() {
     super.initState();
@@ -110,8 +118,29 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
     _pSub?.cancel();
     _eSub?.cancel();
     _prSub?.cancel();
+    _shSub?.cancel();
+    _calSub?.cancel();
     SettingsService.instance.removeListener(_changed);
     super.dispose();
+  }
+
+  /// 日 → シフトの予定（「休」「有休」「出勤」など。シフトを使わない設定では空）
+  Map<int, String> _plans() {
+    final s = SettingsService.instance.getSettings();
+    final m = _shift;
+    if (!s.shiftEnabled || m == null) return const {};
+    final cal = buildCalendar(
+      year: _month.year,
+      month: _month.month,
+      openWeekdays: s.openWeekdays,
+      holidayClosed: s.holidayClosed,
+      holidays: s.holidays,
+      overrides: _overrides,
+    );
+    final kinds = s.shiftKindMap;
+    return {
+      for (final d in cal) d.day: planLabel(m.cell(widget.staffId, d.day), open: d.open, kinds: kinds),
+    };
   }
 
   void _changed() {
@@ -146,6 +175,19 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
     _eSub = svc.watchEdits(_month.year, _month.month, staffId: widget.staffId).listen((l) {
       if (mounted) setState(() => _edits = l);
     }, onError: onError);
+    _shSub?.cancel();
+    _calSub?.cancel();
+    _shift = null;
+    _overrides = const {};
+    if (SettingsService.instance.getSettings().shiftEnabled) {
+      // 読めなくても出勤簿はそのまま出す（予定の欄が空になるだけ）
+      _shSub = ShiftService.instance.watchShift(_month.year, _month.month).listen((m) {
+        if (mounted) setState(() => _shift = m);
+      }, onError: (Object e) {});
+      _calSub = ShiftService.instance.watchCalendar(_month.year, _month.month).listen((o) {
+        if (mounted) setState(() => _overrides = o);
+      }, onError: (Object e) {});
+    }
   }
 
   void _move(int d) {
@@ -204,7 +246,7 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
                 child: Text('押し忘れ・押し間違い・休憩の分・休みは、日付の行を押して直します（直した記録が残ります）',
                     style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant)),
               ),
-            _table(rows, canEdit),
+            _table(rows, canEdit, _plans()),
             const SizedBox(height: 16),
             _editList(m, isAdmin),
           ],
@@ -231,7 +273,9 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
 
   static const _widths = <double>[48, 44, 44, 52, 96, 50, 88, 220];
 
-  Widget _table(List<TimeSheetRow> rows, bool canEdit) {
+  static const double _planW = 120;
+
+  Widget _table(List<TimeSheetRow> rows, bool canEdit, Map<int, String> plans) {
     Widget cell(String t, double w, {bool bold = false, Color? color, TextAlign align = TextAlign.center}) =>
         SizedBox(
           width: w,
@@ -245,7 +289,7 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
                     color: color)),
           ),
         );
-    final total = _widths.reduce((a, b) => a + b);
+    final total = _widths.reduce((a, b) => a + b) + (plans.isEmpty ? 0 : _planW);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: SizedBox(
@@ -258,6 +302,8 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
                 for (var i = 0; i < TimeSheetPrintData.headers.length; i++)
                   cell(TimeSheetPrintData.headers[i], _widths[i], bold: true,
                       align: i == 7 ? TextAlign.left : TextAlign.center),
+                if (plans.isNotEmpty)
+                  cell('シフトの予定', _planW, bold: true, color: AppColors.onSurfaceVariant),
               ]),
             ),
             for (final r in rows)
@@ -280,6 +326,12 @@ class _TimeSheetScreenState extends State<TimeSheetScreen> {
                             color: i == 7 && r.cells[i].isNotEmpty
                                 ? AppColors.primaryDark
                                 : (i == 4 && r.cells[i].startsWith('（') ? AppColors.error : null)),
+                      if (plans.isNotEmpty)
+                        KeyedSubtree(
+                          key: Key('sheetPlan_${r.dayKey}${r.extra ? '_${r.session?.key}' : ''}'),
+                          child: cell(r.extra ? '' : (plans[r.day.date.day] ?? ''), _planW,
+                              color: AppColors.onSurfaceVariant),
+                        ),
                     ]),
                   ),
                 ),

@@ -3,6 +3,8 @@
 // 以前 lib/verify/verify_seed.dart が Hive に入れていたものと同じ値（設定は段階7で
 // Firestore へ移した）。Maps の API キーは設定に置かない（端末の SharedPreferences）。
 // 値の形は lib/models/app_settings.dart の toFirestoreData と同じ。
+import { DEMO_SHIFT_KINDS } from './dummy_shift.mjs';
+
 export function buildDemoSettings() {
   return {
     facilityName: '検証用デイサービス（ダミー）',
@@ -44,5 +46,11 @@ export function buildDemoSettings() {
     noOutHours: 16,
     holidaysAdded: [],
     holidaysRemoved: [],
+    // シフトと事業所の暦（2026-12-14）。検証では「使う」（ホームに「シフト」が出る）
+    shiftEnabled: true,
+    openWeekdays: [1, 2, 3, 4, 5, 6],
+    holidayClosed: false,
+    shiftKinds: DEMO_SHIFT_KINDS,
+    shiftStaffOrder: [],
   };
 }

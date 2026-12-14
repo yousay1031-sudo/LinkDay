@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../data/fs_values.dart';
 import '../models/app_settings.dart';
+import '../models/shift.dart';
 import '../services/app_version.dart';
 import 'school_times_screen.dart';
 import 'holiday_settings_screen.dart';
@@ -88,6 +89,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     'お迎えの便': 'trips',
     '運転日誌': 'drivingLog',
     '出勤簿': 'timeClock',
+    'シフトと事業所の暦': 'shift',
     '学校の下校時刻': 'schoolTimes',
     '業務日誌の内容の選択肢': 'journal',
     'LINE応募の受付時間': 'slotTtl',
@@ -724,6 +726,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ? '出勤簿：使う（いつもの休憩 ${s.defaultBreakMinutes}分・'
                 '${s.pressBreaks ? '休憩は押して記録' : '休憩は退勤のときに分で入れる'}）'
             : '出勤簿：使わない';
+      case 'shift':
+        final open = [for (final d in s.openWeekdays) weekdayLabels[d - 1]].join('');
+        return s.shiftEnabled
+            ? 'シフト：使う（開所 ${open.isEmpty ? 'なし' : open}'
+                '・祝日は${s.holidayClosed ? '休業' : '曜日のとおり'}）'
+            : 'シフト：使わない';
       case 'schoolTimes':
         return '学校 ${SchoolService.instance.allSchoolNames().length}校';
       case 'journal':
@@ -797,6 +805,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _buildDrivingLogSection(),
                   const SizedBox(height: 16),
                   _buildTimeClockSection(),
+                  const SizedBox(height: 16),
+                  _buildShiftSection(),
                   const SizedBox(height: 16),
                   _buildSchoolTimesSection(),
                   const SizedBox(height: 16),
@@ -1523,6 +1533,132 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  // ── セクション: シフトと事業所の暦（2026-12-14 段B0・B1）──────────────
+
+  Widget _buildShiftSection() {
+    return _SectionCard(
+      fold: _fold,
+      title: 'シフトと事業所の暦',
+      icon: Icons.calendar_view_month_outlined,
+      child: ListenableBuilder(
+        listenable: SettingsService.instance,
+        builder: (context, _) {
+          final s = SettingsService.instance.getSettings();
+          final svc = SettingsService.instance;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile(
+                key: const Key('settingsShiftEnabled'),
+                contentPadding: EdgeInsets.zero,
+                visualDensity: VisualDensity.standard,
+                title: const Text('シフトを使う'),
+                subtitle: Text(s.shiftEnabled
+                    ? 'ホームに「シフト」を出します。作る・直すのは管理者、職員は全員分を見られます'
+                    : '使わない（ホームにシフトを出しません）'),
+                value: s.shiftEnabled,
+                onChanged: (v) async {
+                  final ok = await _saveWithStaff(() => svc.updateShift(enabled: v));
+                  if (!ok || !mounted) return;
+                  _showSnack(v ? 'シフトを「使う」にしました' : 'シフトを「使わない」にしました',
+                      AppColors.success);
+                },
+              ),
+              const SizedBox(height: 4),
+              const Text('ふだんの開所の曜日', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (var d = 1; d <= 7; d++)
+                  FilterChip(
+                    key: Key('settingsOpenWeekday_$d'),
+                    label: Text(weekdayLabels[d - 1]),
+                    selected: s.openWeekdays.contains(d),
+                    onSelected: (on) => _saveWithStaff(() => svc.updateShift(
+                        openWeekdays: on
+                            ? [...s.openWeekdays, d]
+                            : [for (final x in s.openWeekdays) if (x != d) x])),
+                  ),
+              ]),
+              const SizedBox(height: 4),
+              const Text(
+                '月の暦はこの曜日から下書きします。日ごとの開所・休業の切り替えと行事は、シフトの表の上の行で直します'
+                '（どの曜日でも開所にできます）。',
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+              SwitchListTile(
+                key: const Key('settingsHolidayClosed'),
+                contentPadding: EdgeInsets.zero,
+                visualDensity: VisualDensity.standard,
+                title: const Text('祝日は休業日にする'),
+                subtitle: Text(s.holidayClosed
+                    ? '祝日は休業日として下書きします（日ごとに開所にもできます）'
+                    : '祝日も曜日のとおりに開所・休業を決めます（祝日は表に「祝」と出します）'),
+                value: s.holidayClosed,
+                onChanged: (v) => _saveWithStaff(() => svc.updateShift(holidayClosed: v)),
+              ),
+              const SizedBox(height: 8),
+              const Text('マスに入れる種類', style: TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              const Text(
+                '開所日のマスに何も入れなければ出勤です。「出勤として数える」種類は、日ごとの出勤の人数に入ります。'
+                'キーは、パソコンの表でその種類を選ぶ文字です。',
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 6),
+              for (final k in ShiftKind.builtIns)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(k.label),
+                  subtitle: Text('キー ${k.key}・${k.countsAsWork ? '出勤として数える' : '出勤として数えない'}'
+                      '（最初からある種類）'),
+                ),
+              for (final k in s.shiftKinds)
+                _ShiftKindRow(
+                  key: Key('settingsShiftKind_${k.code}'),
+                  kind: k,
+                  usedKeys: {
+                    for (final x in effectiveShiftKinds(s.shiftKinds))
+                      if (x.code != k.code && x.key.isNotEmpty) x.key
+                  },
+                  onChanged: (n) => _saveWithStaff(() => svc.updateShift(
+                      kinds: [for (final x in s.shiftKinds) x.code == n.code ? n : x])),
+                  onDelete: () => _saveWithStaff(() => svc.updateShift(
+                      kinds: [for (final x in s.shiftKinds) if (x.code != k.code) x])),
+                ),
+              if (s.shiftKinds.length < AppSettings.maxShiftKinds - ShiftKind.builtIns.length)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    key: const Key('settingsShiftKindAdd'),
+                    icon: const Icon(Icons.add),
+                    label: const Text('種類を足す'),
+                    onPressed: () => _addShiftKind(s),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              const Text(
+                '「使わない」にしても、作ったシフトと暦は消しません。今は、暦を使うのはシフトの表だけです'
+                '（週間利用計画・翌日予約選択・保護者への週の依頼の動きは変わりません）。',
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _addShiftKind(AppSettings s) async {
+    final name = await showDialog<String>(context: context, builder: (_) => const _ShiftKindNameDialog());
+    if (name == null || name.isEmpty) return;
+    final code = 'c${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}';
+    await _saveWithStaff(() => SettingsService.instance.updateShift(kinds: [
+          ...s.shiftKinds,
+          ShiftKind(code: code, label: name, key: '', countsAsWork: false),
+        ]));
+  }
+
   // ── セクション: LINE応募の受付時間（Day 14）──────────────────
 
   Widget _buildSlotTtlSection() {
@@ -2076,6 +2212,130 @@ class _AppVersionText extends StatelessWidget {
             : '…',
         key: const Key('appVersionText'),
         style: const TextStyle(color: AppColors.onSurfaceVariant),
+      ),
+    );
+  }
+}
+
+/// シフトの種類を足すときの名前
+class _ShiftKindNameDialog extends StatefulWidget {
+  const _ShiftKindNameDialog();
+
+  @override
+  State<_ShiftKindNameDialog> createState() => _ShiftKindNameDialogState();
+}
+
+class _ShiftKindNameDialogState extends State<_ShiftKindNameDialog> {
+  final TextEditingController _label = TextEditingController();
+
+  @override
+  void dispose() {
+    _label.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('種類を足す'),
+        content: TextField(
+          key: const Key('settingsShiftKindLabel'),
+          controller: _label,
+          autofocus: true,
+          maxLength: ShiftKind.maxLabelLength,
+          decoration: const InputDecoration(labelText: '名前（例：研修・半休）'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('やめる')),
+          FilledButton(
+            key: const Key('settingsShiftKindAddSave'),
+            onPressed: () => Navigator.pop(context, _label.text.trim()),
+            child: const Text('足す'),
+          ),
+        ],
+      );
+}
+
+/// 設定で足したシフトの種類の 1 行（名前・キー・出勤として数えるか・消す）
+class _ShiftKindRow extends StatefulWidget {
+  const _ShiftKindRow({
+    super.key,
+    required this.kind,
+    required this.usedKeys,
+    required this.onChanged,
+    required this.onDelete,
+  });
+
+  final ShiftKind kind;
+  final Set<String> usedKeys;
+  final ValueChanged<ShiftKind> onChanged;
+  final VoidCallback onDelete;
+
+  @override
+  State<_ShiftKindRow> createState() => _ShiftKindRowState();
+}
+
+class _ShiftKindRowState extends State<_ShiftKindRow> {
+  late final TextEditingController _key = TextEditingController(text: widget.kind.key);
+  String? _error;
+
+  @override
+  void dispose() {
+    _key.dispose();
+    super.dispose();
+  }
+
+  void _saveKey(String v) {
+    final k = ShiftKind.normalizeKey(v);
+    if (v.trim().isNotEmpty && k.isEmpty) {
+      setState(() => _error = '英字か数字の 1 文字');
+      return;
+    }
+    if (k.isNotEmpty && widget.usedKeys.contains(k)) {
+      setState(() => _error = 'ほかの種類で使っています');
+      return;
+    }
+    setState(() => _error = null);
+    if (k != widget.kind.key) widget.onChanged(widget.kind.copyWith(key: k));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = widget.kind;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+              width: 110,
+              child: Text(k.label, style: const TextStyle(fontWeight: FontWeight.w600))),
+          SizedBox(
+            width: 72,
+            child: TextField(
+              key: Key('settingsShiftKindKey_${k.code}'),
+              controller: _key,
+              maxLength: 1,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(labelText: 'キー', counterText: '', errorText: _error),
+              onSubmitted: _saveKey,
+              onTapOutside: (_) => _saveKey(_key.text),
+            ),
+          ),
+          FilterChip(
+            key: Key('settingsShiftKindCounts_${k.code}'),
+            label: const Text('出勤として数える'),
+            selected: k.countsAsWork,
+            onSelected: (v) => widget.onChanged(k.copyWith(countsAsWork: v)),
+          ),
+          IconButton(
+            key: Key('settingsShiftKindDelete_${k.code}'),
+            tooltip: '消す',
+            onPressed: widget.onDelete,
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
       ),
     );
   }

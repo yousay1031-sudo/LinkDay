@@ -20,6 +20,7 @@ import { buildDemoSettings } from './dummy_settings.mjs';
 import { buildDemoJournals } from './dummy_journals.mjs';
 import { buildDemoDrivingLogs } from './dummy_driving_logs.mjs';
 import { buildDemoTimeClock } from './dummy_time_clock.mjs';
+import { buildDemoShift } from './dummy_shift.mjs';
 import { buildDemoPlans } from './dummy_plans.mjs';
 import { buildDemoSchools, buildDemoDayChoices } from './dummy_schools.mjs';
 
@@ -364,6 +365,16 @@ if (dataMode === 'empty') {
       `今日の出勤の状態 ${pr.id} の投入`);
   }
   console.log(`[seed] 出勤簿: 押した記録 新規 ${punchCreated} 件・直し ${clock.edits.length} 件・今日の状態 ${clock.presence.length} 人`);
+
+  // ── 事業所の暦とシフト（2026-12-14 段B0・B1）: 今月と次の月。無いときだけ作る
+  let shiftCreated = 0;
+  for (const mo of buildDemoShift(now)) {
+    await createIfMissing(`facilities/${FACILITY_ID}/calendarMonths/${mo.id}`,
+      { ...toFsFields(mo.calendar), ...audit }, `事業所の暦 ${mo.id} の投入`);
+    if (await createIfMissing(`facilities/${FACILITY_ID}/shiftMonths/${mo.id}`,
+      { ...toFsFields(mo.shift), ...audit }, `シフト ${mo.id} の投入`)) shiftCreated++;
+  }
+  console.log(`[seed] 事業所の暦とシフト: 新規 ${shiftCreated} か月`);
 
   // ── 個別支援計画（ステップ3）: 作成年月日をずらした計画。無いときだけ作る
   const plans = buildDemoPlans(now);

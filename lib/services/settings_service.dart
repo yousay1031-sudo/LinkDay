@@ -10,6 +10,7 @@ import '../data/facility_context.dart';
 import '../data/fs_values.dart';
 import '../data/staff_session.dart';
 import '../data/jp_holidays.dart';
+import '../models/shift.dart';
 import '../models/app_settings.dart';
 import 'maps_js_service.dart';
 import 'maps_loader.dart';
@@ -369,6 +370,31 @@ class SettingsService extends ChangeNotifier {
     });
     await _save(updated, '出勤簿');
   }
+
+  /// シフトと事業所の暦（2026-12-14 段B0・B1）
+  Future<void> updateShift({
+    bool? enabled,
+    List<int>? openWeekdays,
+    bool? holidayClosed,
+    List<ShiftKind>? kinds,
+    List<String>? staffOrder,
+  }) async {
+    final updated = getSettings().copyWithData({
+      if (enabled != null) 'shiftEnabled': enabled,
+      if (openWeekdays != null) 'openWeekdays': ([...openWeekdays.toSet()]..sort()),
+      if (holidayClosed != null) 'holidayClosed': holidayClosed,
+      if (kinds != null)
+        'shiftKinds': [
+          for (final k in kinds.take(AppSettings.maxShiftKinds))
+            if (!k.builtIn && k.label.trim().isNotEmpty)
+              k.copyWith(label: _cut(k.label.trim(), ShiftKind.maxLabelLength)).toMap()
+        ],
+      if (staffOrder != null) 'shiftStaffOrder': [...staffOrder],
+    });
+    await _save(updated, staffOrder != null ? 'シフトの職員の並び' : 'シフト');
+  }
+
+  static String _cut(String s, int n) => s.runes.length <= n ? s : String.fromCharCodes(s.runes.take(n));
 
   /// 祝日の足し外し（事業所ごと）。アプリの一覧にある日を外す・無い日を足す。
   /// [name] が null なら、その日を祝日から外す（足した日なら足したのを消す）

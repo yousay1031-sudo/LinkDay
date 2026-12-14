@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:linkday_app/data/facility_context.dart';
 import 'package:linkday_app/models/app_settings.dart';
+import 'package:linkday_app/models/shift.dart';
 import 'package:linkday_app/services/settings_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -60,6 +61,13 @@ final Map<String, dynamic> _nonDefault = {
     {'date': '2026-12-28', 'name': '架空の休み'}
   ],
   'holidaysRemoved': ['2026-11-23'],
+  'shiftEnabled': true,
+  'openWeekdays': [1, 3, 5],
+  'holidayClosed': true,
+  'shiftKinds': [
+    {'code': 'c1', 'label': '研修', 'key': 'T', 'counts': true}
+  ],
+  'shiftStaffOrder': ['s-b', 's-a'],
 };
 
 void main() {
@@ -128,6 +136,18 @@ void main() {
           breakInputMode: 'minutes',
           clockSkewMinutes: 15,
           noOutHours: 20),
+    ),
+    'シフト': (
+      {'shiftEnabled', 'openWeekdays', 'holidayClosed', 'shiftKinds'},
+      () => svc.updateShift(
+          enabled: false,
+          openWeekdays: [1, 2],
+          holidayClosed: false,
+          kinds: const [ShiftKind(code: 'c2', label: '外勤', key: 'G', countsAsWork: true)]),
+    ),
+    'シフトの職員の並び': (
+      {'shiftStaffOrder'},
+      () => svc.updateShift(staffOrder: ['s-a']),
     ),
     '祝日': (
       {'holidaysRemoved'},

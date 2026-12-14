@@ -1,6 +1,7 @@
 
 import '../data/audit.dart' show readTimestamp;
 import '../data/jp_holidays.dart';
+import 'shift.dart';
 import '../data/fs_values.dart';
 
 /// アプリ設定モデル
@@ -135,6 +136,30 @@ class AppSettings {
   Map<String, String> holidaysAdded;
   List<String> holidaysRemoved;
 
+  // ── シフトと事業所の暦（2026-12-14 段B0・B1。項目の無い設定は既定値）────────
+
+  /// シフトを使うか（既定は使わない。使わない事業所の画面には何も増やさない）
+  bool shiftEnabled;
+
+  /// ふだんの開所の曜日（1=月 … 7=日）。月の暦はここから下書きする
+  List<int> openWeekdays;
+
+  /// 祝日を休業日にするか（既定はしない＝曜日のとおり）
+  bool holidayClosed;
+
+  /// 設定で足したシフトのマスの種類（最初からある休・有休・希望休・出勤は含めない）
+  List<ShiftKind> shiftKinds;
+
+  /// シフトの表の職員の並び（職員 ID。空なら登録の順。無い職員は後ろに登録の順）
+  List<String> shiftStaffOrder;
+
+  static const List<int> defaultOpenWeekdays = [1, 2, 3, 4, 5, 6];
+  static const int maxShiftKinds = 12;
+
+  /// 使うシフトの種類（code → 種類）
+  Map<String, ShiftKind> get shiftKindMap =>
+      {for (final k in effectiveShiftKinds(shiftKinds)) k.code: k};
+
   static const String breakModeMinutes = 'minutes';
   static const String breakModePress = 'press';
   static const int defaultDefaultBreakMinutes = 60;
@@ -213,7 +238,16 @@ class AppSettings {
     int? noOutHours,
     Map<String, String>? holidaysAdded,
     List<String>? holidaysRemoved,
-  })  : defaultBreakMinutes =
+    this.shiftEnabled = false,
+    List<int>? openWeekdays,
+    this.holidayClosed = false,
+    List<ShiftKind>? shiftKinds,
+    List<String>? shiftStaffOrder,
+  })  : openWeekdays = ((openWeekdays ?? defaultOpenWeekdays).where((d) => d >= 1 && d <= 7).toSet().toList()
+              ..sort()),
+        shiftKinds = List<ShiftKind>.from(shiftKinds ?? const []),
+        shiftStaffOrder = List<String>.from(shiftStaffOrder ?? const []),
+        defaultBreakMinutes =
             clampTo(defaultBreakMinutes, defaultBreakRange, defaultDefaultBreakMinutes),
         breakInputMode =
             breakInputMode == breakModePress ? breakModePress : breakModeMinutes,
@@ -424,6 +458,11 @@ class AppSettings {
             {'date': k, 'name': holidaysAdded[k]}
         ],
         'holidaysRemoved': [...holidaysRemoved]..sort(),
+        'shiftEnabled': shiftEnabled,
+        'openWeekdays': [...openWeekdays],
+        'holidayClosed': holidayClosed,
+        'shiftKinds': [for (final k in shiftKinds) k.toMap()],
+        'shiftStaffOrder': [...shiftStaffOrder],
       };
 
   factory AppSettings.fromFirestore(Map<String, dynamic> d) {
@@ -482,6 +521,18 @@ class AppSettings {
       holidaysRemoved: d['holidaysRemoved'] is List
           ? readStringList(d['holidaysRemoved'])
           : null,
+      // 項目の無い設定（2026-12-14 より前）は「使わない」・月〜土・祝日は曜日のとおり
+      shiftEnabled: d['shiftEnabled'] == true,
+      openWeekdays: d['openWeekdays'] is List ? readIntList(d['openWeekdays']) : null,
+      holidayClosed: d['holidayClosed'] == true,
+      shiftKinds: d['shiftKinds'] is List
+          ? [
+              for (final e in d['shiftKinds'] as List)
+                if (ShiftKind.fromMap(e) case final k?) k
+            ]
+          : null,
+      shiftStaffOrder:
+          d['shiftStaffOrder'] is List ? readStringList(d['shiftStaffOrder']) : null,
     );
   }
 

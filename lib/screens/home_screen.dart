@@ -25,6 +25,7 @@ import 'weekly_submission_screen.dart';
 import 'daily_journal_screen.dart';
 import 'driving_log_screen.dart';
 import 'time_clock_screen.dart';
+import 'shift_screen.dart';
 import '../data/account_session.dart';
 import 'next_day_booking_screen.dart';
 import 'customer_management_screen.dart';
@@ -269,6 +270,13 @@ class _HomeScreenState extends State<HomeScreen> {
     route: '/time-clock',
   );
 
+  static const _MenuItem _shiftItem = _MenuItem(
+    title: 'シフト',
+    icon: Icons.calendar_view_month_outlined,
+    color: Color(0xFF3949AB),
+    route: '/shift',
+  );
+
   List<_MenuItem> get _visibleMenuItems {
     final s = SettingsService.instance.getSettings();
     var items = _menuItems;
@@ -279,6 +287,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (s.timeClockEnabled) {
       final i = items.indexWhere((m) => m.route == '/staff');
       items = [...items.take(i), _timeClockItem, ...items.skip(i)];
+    }
+    // シフト（2026-12-14 段B1）: 職員管理の前（出勤簿があればその次）
+    if (s.shiftEnabled) {
+      final i = items.indexWhere((m) => m.route == '/staff');
+      items = [...items.take(i), _shiftItem, ...items.skip(i)];
     }
     return items;
   }
@@ -346,6 +359,11 @@ class _HomeScreenState extends State<HomeScreen> {
         context,
         MaterialPageRoute(builder: (_) => const DrivingLogScreen()),
       );
+      return;
+    }
+    // シフト（2026-12-14 段B1）
+    if (item.route == '/shift') {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const ShiftScreen()));
       return;
     }
     // 出勤簿（2026-12-14）

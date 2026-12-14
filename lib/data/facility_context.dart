@@ -59,6 +59,12 @@ class FsPaths {
   /// 職員ごとの今日の状態: facilities/{facilityId}/staffPresence/{職員ID}（全員が読める）
   static const String staffPresence = 'staffPresence';
 
+  /// 事業所の暦（2026-12-14）: facilities/{facilityId}/calendarMonths/{YYYY-MM}（全員が読む・管理者が書く）
+  static const String calendarMonths = 'calendarMonths';
+
+  /// シフトの表: facilities/{facilityId}/shiftMonths/{YYYY-MM}（全員が読む・管理者が書く）
+  static const String shiftMonths = 'shiftMonths';
+
   /// settings コレクション内の唯一のドキュメント ID
   static const String settingsDocId = 'app';
 }
