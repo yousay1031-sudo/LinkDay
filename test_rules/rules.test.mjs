@@ -5,6 +5,7 @@
 //     demo-linkday-rules で接続する。検証用データ（demo-linkday）は消さない。
 //   - 本番プロジェクトには接続しない（demo- 以外・ループバック以外は中断）。
 import { after, before, beforeEach, describe, test } from 'node:test';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -338,7 +339,8 @@ describe('既存ルールの回帰（変えていないこと）', () => {
 
 describe('条件A: 誰でもアカウントを作れても、有効な所属が無ければ何も読めず何も書けない', () => {
   const FACILITY_COLS = [...BUSINESS, 'staffAccounts', 'loginHistory', 'dailyJournals', 'supportPlans', 'dayConfirmations',
-    'drivingLogs', 'vehicleOdometers', 'timePunches', 'timePunchEdits', 'staffPresence'];
+    'drivingLogs', 'vehicleOdometers', 'timePunches', 'timePunchEdits', 'staffPresence',
+    'calendarMonths', 'shiftMonths'];
   const existingId = (c) =>
     c === 'staffAccounts' ? 'haru' : c === 'loginHistory' ? 'h1' : c === 'dailyJournals' ? JOURNAL_PAST
       : c === 'supportPlans' ? 'agreed1' : 'd1';
@@ -1841,5 +1843,69 @@ describe('出勤簿（2026-12-14）', () => {
       await assertFails(setDoc(doc(db, P('n2')), mine('natsu')));
       await assertFails(setDoc(doc(db, PE('n3')), edit('natsu')));
     }
+  });
+});
+
+describe('事業所の暦とシフト（2026-12-14 段B0・B1）', () => {
+  const CAL = (id) => `facilities/${FAC}/calendarMonths/${id}`;
+  const SH = (id) => `facilities/${FAC}/shiftMonths/${id}`;
+  const M = '2027-01';
+  const by = (who, extra = {}) => ({
+    updatedAt: serverTimestamp(), updatedByStaffId: who, updatedByStaffName: who, ...extra,
+  });
+  const seed = () => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), CAL(M)), { days: { '02': { open: false, event: '架空の行事' } } });
+    await setDoc(doc(ctx.firestore(), SH(M)), { cells: { haru: { '05': { k: 'off' } } } });
+  });
+
+  test('共用の端末・管理者でない個人アカウント: 暦とシフトを読めるが、書けない', async () => {
+    await seed();
+    for (const [db, who] of [[memberA(), 'haru'], [personal('haru'), 'haru']]) {
+      await assertSucceeds(getDoc(doc(db, CAL(M))));
+      await assertSucceeds(getDoc(doc(db, SH(M))));
+      await assertSucceeds(getDocs(collection(db, `facilities/${FAC}/shiftMonths`)));
+      await assertFails(setDoc(doc(db, CAL(M)), { days: { '03': { open: true } }, ...by(who) }, { merge: true }));
+      await assertFails(setDoc(doc(db, SH(M)), { cells: { haru: { '06': { k: 'paid' } } }, ...by(who) }, { merge: true }));
+      await assertFails(setDoc(doc(db, SH('2027-02')), { cells: {}, ...by(who) }));
+    }
+  });
+
+  test('ほかの事業所・ログインしていない人は読めない', async () => {
+    await seed();
+    for (const db of [memberB(), unauth(), noMembership()]) {
+      await assertFails(getDoc(doc(db, CAL(M))));
+      await assertFails(getDoc(doc(db, SH(M))));
+    }
+  });
+
+  test('管理者: 1 日・1 マスずつ書ける。ほかの日・マスは残る。消せない', async () => {
+    await seed();
+    const db = personal('boss');
+    await assertSucceeds(setDoc(doc(db, CAL(M)), { days: { '03': { open: true, event: '架空の会' } }, ...by('boss') }, { merge: true }));
+    await assertSucceeds(setDoc(doc(db, SH(M)), { cells: { haru: { '06': { k: 'paid', from: '9:00' } } }, ...by('boss') }, { merge: true }));
+    await assertSucceeds(setDoc(doc(db, SH(M)), { cells: { boss: { '06': { k: 'wish' } } }, ...by('boss') }, { merge: true }));
+    const cal = (await getDoc(doc(db, CAL(M)))).data();
+    assert.deepEqual(cal.days['02'], { open: false, event: '架空の行事' });
+    assert.deepEqual(cal.days['03'], { open: true, event: '架空の会' });
+    const sh = (await getDoc(doc(db, SH(M)))).data();
+    assert.deepEqual(sh.cells.haru, { '05': { k: 'off' }, '06': { k: 'paid', from: '9:00' } });
+    assert.deepEqual(sh.cells.boss, { '06': { k: 'wish' } });
+    // 新しい月を作れる
+    await assertSucceeds(setDoc(doc(db, SH('2027-02')), { cells: { haru: { '01': { k: 'off' } } }, ...by('boss') }, { merge: true }));
+    // 消せない
+    await assertFails(deleteDoc(doc(db, SH(M))));
+    await assertFails(deleteDoc(doc(db, CAL(M))));
+  });
+
+  test('管理者でも: 記録した人の欄が無い・他人の名前・月の形でない ID・決まっていない項目は断る', async () => {
+    const db = personal('boss');
+    await assertFails(setDoc(doc(db, SH(M)), { cells: {} }));
+    await assertFails(setDoc(doc(db, SH(M)), { cells: {}, ...by('haru') }));
+    await assertFails(setDoc(doc(db, SH('2027-13')), { cells: {}, ...by('boss') }));
+    await assertFails(setDoc(doc(db, SH('x')), { cells: {}, ...by('boss') }));
+    await assertFails(setDoc(doc(db, SH(M)), { cells: {}, note: 'x', ...by('boss') }));
+    await assertFails(setDoc(doc(db, CAL(M)), { days: 'x', ...by('boss') }));
+    await assertFails(setDoc(doc(db, CAL(M)), { cells: {}, ...by('boss') }));
+    await assertSucceeds(setDoc(doc(db, CAL(M)), { days: {}, ...by('boss') }));
   });
 });
